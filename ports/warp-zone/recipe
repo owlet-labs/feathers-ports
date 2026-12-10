@@ -1,0 +1,10 @@
+published=yes
+package=warp-zone
+source_dir=tract-pack
+toolchain=stable
+target_group=tract-pack
+upstream_name="Warp Zone"
+build_name="Warp-Zone-feathers"
+upstream_clap_id=com.mpd.warp-zone
+lib=libwarp_zone.so
+notice_origin="a plugin of the tract-plugin-pack project by Michael Dungan (GPL-3.0-or-later; the nih-plug fork it builds on is ISC)"

@@ -1,0 +1,96 @@
+diff --git a/tinylimit/src/editor.rs b/tinylimit/src/editor.rs
+index 261e437..556b165 100644
+--- a/tinylimit/src/editor.rs
++++ b/tinylimit/src/editor.rs
+@@ -125,6 +125,7 @@ fn preset_names() -> &'static [&'static str] {
+ 
+ struct TinylimitWindow {
+     gui_context: Arc<dyn GuiContext>,
++    host_mod: widgets::HostModulation,
+     surface: widgets::SoftbufferSurface,
+     physical_width: u32,
+     physical_height: u32,
+@@ -159,6 +160,7 @@ impl TinylimitWindow {
+         let text_renderer = widgets::TextRenderer::new(font_data);
+ 
+         Self {
++            host_mod: widgets::HostModulation::new(&gui_context),
+             gui_context,
+             surface,
+             physical_width: pw,
+@@ -306,7 +308,7 @@ impl TinylimitWindow {
+         let dial_data: Vec<(ParamId, &str, f32, f32, String)> = all_params
+             .iter()
+             .map(|&(pid, label)| {
+-                let normalized = self.float_param(pid).unmodulated_normalized_value();
++                let normalized = self.host_mod.base(self.float_param(pid));
+                 let modulated = self.float_param(pid).modulated_normalized_value();
+                 let value_text = self.format_value(pid);
+                 (pid, label, normalized, modulated, value_text)
+@@ -403,6 +405,11 @@ impl TinylimitWindow {
+         );
+ 
+         // Now borrow text_renderer for all text/widget drawing
++        // What the host's modulation adds to each dial.
++        let hosts: Vec<_> = dial_data
++            .iter()
++            .map(|d| self.host_mod.dial(self.float_param(d.0)))
++            .collect();
+         let tr = &mut self.text_renderer;
+ 
+         // ── Title ──
+@@ -547,6 +554,11 @@ impl TinylimitWindow {
+                 caret,
+                 tiny_skia::Color::from_rgba8(255, 160, 50, 255),
+             );
++            hosts[i].draw(
++                &mut self.surface.pixmap,
++                (cx, dial_row_cy1, dial_radius, s),
++                normalized,
++            );
+             let hit_w = dial_col_spacing;
+             // Bound the dial's visual extent (circle + value readout). The old
+             // `meter_h * 0.35` was far taller than the dial and bled into the
+@@ -585,6 +597,11 @@ impl TinylimitWindow {
+                 caret,
+                 tiny_skia::Color::from_rgba8(255, 160, 50, 255),
+             );
++            hosts[4 + i].draw(
++                &mut self.surface.pixmap,
++                (cx, dial_row_cy2, dial_radius, s),
++                normalized,
++            );
+             let hit_w = dial_col_spacing;
+             // Bound the dial's visual extent (circle + value readout). The old
+             // `meter_h * 0.35` was far taller than the dial and bled into the
+@@ -789,6 +806,9 @@ impl baseview::WindowHandler for TinylimitWindow {
+                 modifiers,
+             }) => {
+                 self.drag.set_mouse(position.x as f32, position.y as f32);
++                if self.host_mod.moved(&self.drag) {
++                    return baseview::EventStatus::Captured;
++                }
+                 if self.dropdown.is_open() {
+                     let win = (self.physical_width as f32, self.physical_height as f32);
+                     self.dropdown.on_mouse_move(
+@@ -841,7 +861,9 @@ impl baseview::WindowHandler for TinylimitWindow {
+ 
+                     match region.action {
+                         HitAction::Dial(param_id) => {
+-                            if is_double {
++                            if self.host_mod.press(self.float_param(param_id), &self.drag) {
++                                // The host took the press: its pick, or a drag for the amount.
++                            } else if is_double {
+                                 self.reset_param_to_default(&setter, param_id);
+                             } else {
+                                 let norm =
+@@ -881,6 +903,9 @@ impl baseview::WindowHandler for TinylimitWindow {
+                 button: baseview::MouseButton::Left,
+                 ..
+             }) => {
++                if self.host_mod.released() {
++                    return baseview::EventStatus::Captured;
++                }
+                 self.dropdown.on_mouse_up();
+                 if let Some(HitAction::Dial(id)) = self.drag.end_drag() {
+                     let setter = ParamSetter::new(self.gui_context.as_ref());

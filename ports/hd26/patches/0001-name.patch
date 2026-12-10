@@ -1,0 +1,13 @@
+diff --git a/hd26/src/lib.rs b/hd26/src/lib.rs
+index 912cc07..441f88d 100644
+--- a/hd26/src/lib.rs
++++ b/hd26/src/lib.rs
+@@ -199,7 +199,7 @@ impl Hd26Params {
+ }
+ 
+ impl Plugin for Hd26 {
+-    const NAME: &'static str = "HD26";
++    const NAME: &'static str = "HD26-feathers";
+     const VENDOR: &'static str = "mpd";
+     const URL: &'static str = "";
+     const EMAIL: &'static str = "";

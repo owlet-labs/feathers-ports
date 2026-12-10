@@ -1,0 +1,907 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 81c2864..ac994cb 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3639,6 +3639,7 @@ dependencies = [
+  "crossbeam",
+  "nih_plug",
+  "nih_plug_assets",
++ "optin-guest",
+  "serde",
+  "vizia",
+ ]
+@@ -4152,6 +4153,10 @@ dependencies = [
+  "pathdiff",
+ ]
+ 
++[[package]]
++name = "optin-guest"
++version = "0.1.0"
++
+ [[package]]
+ name = "orbclient"
+ version = "0.3.48"
+diff --git a/nih_plug_vizia/Cargo.toml b/nih_plug_vizia/Cargo.toml
+index 3afc835..2718334 100644
+--- a/nih_plug_vizia/Cargo.toml
++++ b/nih_plug_vizia/Cargo.toml
+@@ -16,6 +16,8 @@ baseview = { git = "https://github.com/RustAudio/baseview.git", rev = "2c1b1a7b0
+ # resizing, and a workaround for certain events not firing when resizing
+ vizia = { git = "https://github.com/robbert-vdh/vizia.git", tag = "patched-2024-05-06", default-features = false, features = ["baseview", "clipboard", "x11"] }
+ 
++optin-guest = { path = "optin_guest" }
++
+ crossbeam = "0.8"
+ # To make the state persistable
+ serde = { version = "1.0", features = ["derive"] }
+diff --git a/nih_plug_vizia/optin_guest/Cargo.toml b/nih_plug_vizia/optin_guest/Cargo.toml
+new file mode 100644
+index 0000000..109d6aa
+--- /dev/null
++++ b/nih_plug_vizia/optin_guest/Cargo.toml
+@@ -0,0 +1,10 @@
++[package]
++name = "optin-guest"
++version = "0.1.0"
++edition = "2021"
++rust-version = "1.77"
++license = "MIT"
++description = "Level 1 of the Feathers opt-in (param mod display) for a plugin written in Rust."
++publish = false
++
++[dependencies]
+diff --git a/nih_plug_vizia/optin_guest/src/lib.rs b/nih_plug_vizia/optin_guest/src/lib.rs
+new file mode 100644
+index 0000000..e790f32
+--- /dev/null
++++ b/nih_plug_vizia/optin_guest/src/lib.rs
+@@ -0,0 +1,392 @@
++// SPDX-License-Identifier: MIT
++//
++// LEVEL 1 IS STABLE (v1, see `include/guest/param_mod_display.h`): the host keeps answering it through the 0.x line and one major version after, and its table and
++// record only ever grow at the end. (Levels 2 and 3 of the opt-in are alpha; this crate has nothing of them.)
++//
++// LEVEL 1 OF THE OPT-IN, FOR A PLUGIN WRITTEN IN RUST. The C header is the contract; this file mirrors its table and record (`raw`), reads them only inside
++// their own `size`, and gives a safe API over them. It depends on nothing and knows no plugin framework: the caller supplies the host's
++// `get_extension` and parameter ids as the host knows them.
++
++use core::ffi::{c_void, CStr};
++use core::mem::{offset_of, size_of};
++
++/// The id a plugin passes to the host's `get_extension`, newest first; a plugin asks for each in turn and takes the first the host answers: v1, then the drafts before it.
++pub const EXT_ID: &CStr = c"com.owletrecords.opt-in.param-mod-display.v1";
++pub const EXT_ID_DRAFT5: &CStr = c"com.owletrecords.opt-in.param-mod-display.draft/5";
++pub const EXT_ID_BEFORE: &CStr = c"com.owletrecords.opt-in.param-mod-display.draft/4";
++pub const EXT_ID_BEFORE_THAT: &CStr = c"com.owletrecords.opt-in.param-mod-display.draft/3";
++
++/// What is true of one parameter (`ParamDisplay::flags`).
++pub const FLAG_MAPPED: u32 = 1 << 0;
++pub const FLAG_MODULATED: u32 = 1 << 1;
++pub const FLAG_ASSIGNING: u32 = 1 << 2;
++pub const FLAG_ASSIGNABLE: u32 = 1 << 3;
++pub const FLAG_STEREO: u32 = 1 << 5;
++
++/// Which optional values are set (`ParamDisplay::value_flags`).
++pub const VALUE_HAS_BASE: u32 = 1 << 0;
++pub const VALUE_HAS_LIVE_OFFSET: u32 = 1 << 1;
++
++/// The strength of the glow on a parameter that is already bound (`glow`).
++pub const GLOW_BOUND: f32 = 0.34;
++
++/// The C mirrors, field for field as the header has them. Public so a test can compare them with the header; a plugin has no use for them.
++pub mod raw {
++    use core::ffi::c_void;
++
++    #[repr(C)]
++    #[derive(Clone, Copy, Default)]
++    pub struct Record {
++        pub size: u32,
++        pub flags: u32,
++        pub reach_lo: f64,
++        pub reach_hi: f64,
++        pub reach_lo_norm: f64,
++        pub reach_hi_norm: f64,
++        pub host_control: i32,
++        pub value_flags: u32,
++        pub base: f64,
++        pub live_offset: f64,
++        pub offset_left: f64,
++        pub offset_right: f64,
++    }
++
++    #[repr(C)]
++    #[derive(Clone, Copy, Default)]
++    pub struct Rgb8 {
++        pub red: u8,
++        pub green: u8,
++        pub blue: u8,
++        pub reserved: u8,
++    }
++
++    #[repr(C)]
++    #[derive(Clone, Copy, Default)]
++    pub struct Colors {
++        pub size: u32,
++        pub mapped: Rgb8,
++        pub modulated: Rgb8,
++        pub armed: Rgb8,
++        pub left: Rgb8,
++        pub right: Rgb8,
++    }
++
++    #[repr(C)]
++    pub struct Table {
++        pub size: u32,
++        pub ctx: *mut c_void,
++        pub generation: Option<unsafe extern "C" fn(*mut c_void) -> u64>,
++        pub get: Option<unsafe extern "C" fn(*mut c_void, u32, *mut Record) -> bool>,
++        pub get_many:
++            Option<unsafe extern "C" fn(*mut c_void, *const u32, u32, *mut Record) -> bool>,
++        pub get_colors: Option<unsafe extern "C" fn(*mut c_void, *mut Colors) -> bool>,
++        pub assign_click: Option<unsafe extern "C" fn(*mut c_void, u32) -> bool>,
++        pub assign_drag: Option<unsafe extern "C" fn(*mut c_void, u32, u32, f64) -> bool>,
++        pub draws_from_base: Option<unsafe extern "C" fn(*mut c_void, u32)>,
++    }
++}
++use raw::{Colors as RawColors, Record as RawRecord, Rgb8, Table};
++
++/// A colour, 8 bits a channel.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct Rgb(pub u8, pub u8, pub u8);
++
++/// The host's colours, one per role, so a plugin's marks match the host's own.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct HostColors {
++    /// A parameter a host control drives.
++    pub mapped: Rgb,
++    /// The reach ring.
++    pub modulated: Rgb,
++    /// The assign glow.
++    pub armed: Rgb,
++    /// The marks of the two ears of a stereo modulation.
++    pub left: Rgb,
++    pub right: Rgb,
++}
++
++impl Default for HostColors {
++    /// The colours a widget uses without a host's.
++    fn default() -> Self {
++        HostColors {
++            mapped: Rgb(0x2A, 0xB7, 0xA8),
++            modulated: Rgb(0x92, 0xA4, 0xF2),
++            armed: Rgb(0x92, 0xA4, 0xF2),
++            left: Rgb(0x3F, 0xD0, 0xFF),
++            right: Rgb(0xFF, 0x5F, 0xD2),
++        }
++    }
++}
++
++/// Where a drag stands (`assign_drag`'s phase).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum DragPhase {
++    Begin = 0,
++    Move = 1,
++    End = 2,
++}
++
++/// One parameter as the host last published it. `Default` is the quiet record: no flags, no reach, nothing set; it draws nothing beyond what a widget
++/// draws today, and it is what every read gives when there is no host, no extension, or nothing to say.
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
++pub struct ParamDisplay {
++    pub flags: u32,
++    /// The reach of the host's modulation as offsets from the base, in the plugin's units, and as signed fractions of the declared range.
++    pub reach_lo: f64,
++    pub reach_hi: f64,
++    pub reach_lo_norm: f64,
++    pub reach_hi_norm: f64,
++    pub value_flags: u32,
++    pub base: f64,
++    pub live_offset: f64,
++    pub offset_left: f64,
++    pub offset_right: f64,
++}
++
++impl ParamDisplay {
++    fn from_raw(r: &RawRecord) -> Self {
++        ParamDisplay {
++            flags: r.flags,
++            reach_lo: r.reach_lo,
++            reach_hi: r.reach_hi,
++            reach_lo_norm: r.reach_lo_norm,
++            reach_hi_norm: r.reach_hi_norm,
++            value_flags: r.value_flags,
++            base: r.base,
++            live_offset: r.live_offset,
++            offset_left: r.offset_left,
++            offset_right: r.offset_right,
++        }
++    }
++
++    pub fn mapped(&self) -> bool {
++        self.flags & FLAG_MAPPED != 0
++    }
++    pub fn modulated(&self) -> bool {
++        self.flags & FLAG_MODULATED != 0
++    }
++    pub fn assigning(&self) -> bool {
++        self.flags & FLAG_ASSIGNING != 0
++    }
++    pub fn assignable(&self) -> bool {
++        self.flags & FLAG_ASSIGNABLE != 0
++    }
++    pub fn stereo(&self) -> bool {
++        self.flags & FLAG_STEREO != 0
++    }
++
++    /// How strongly a control glows, 0..1: not at all unless the host is assigning, fully where a click would bind, `GLOW_BOUND` on a parameter already bound.
++    pub fn glow(&self) -> f32 {
++        if !self.assigning() {
++            0.0
++        } else if self.assignable() {
++            1.0
++        } else if self.mapped() {
++            GLOW_BOUND
++        } else {
++            0.0
++        }
++    }
++
++    /// The reach on a dial whose position is the parameter's normalised value: from `base_norm + reach_lo_norm` to `base_norm + reach_hi_norm`, each end
++    /// clamped to 0..1, low first. `None` when nothing modulates it, or the clamped reach is empty.
++    pub fn reach_span(&self, base_norm: f32) -> Option<(f32, f32)> {
++        if self.reach_lo_norm == 0.0 && self.reach_hi_norm == 0.0 {
++            return None;
++        }
++        let a = ((base_norm as f64 + self.reach_lo_norm) as f32).clamp(0.0, 1.0);
++        let b = ((base_norm as f64 + self.reach_hi_norm) as f32).clamp(0.0, 1.0);
++        let (lo, hi) = if a < b { (a, b) } else { (b, a) };
++        (hi > lo).then_some((lo, hi))
++    }
++}
++
++/// The host's table, found and checked. Copy it freely; it is a pointer the host keeps for the plugin's life.
++#[derive(Clone, Copy)]
++pub struct HostDisplay {
++    table: *const Table,
++}
++
++// The host answers every call of this extension from any thread (the header marks them thread-safe), and the table lives as long as the plugin.
++unsafe impl Send for HostDisplay {}
++unsafe impl Sync for HostDisplay {}
++
++impl HostDisplay {
++    /// The table the host offers, asking for v1 and then each draft before it in turn. `get_extension` is the host's own (CLAP: `clap_host.get_extension`, called with the host's
++    /// pointer): it returns the host's table for an id, or null.
++    ///
++    /// # Safety
++    /// What `get_extension` returns must be null or a table the host keeps valid, with its `size` set, for as long as the returned value is used.
++    pub unsafe fn find(mut get_extension: impl FnMut(&CStr) -> *const c_void) -> Option<Self> {
++        for id in [EXT_ID, EXT_ID_DRAFT5, EXT_ID_BEFORE, EXT_ID_BEFORE_THAT] {
++            if let Some(found) = unsafe { Self::from_table(get_extension(id)) } {
++                return Some(found);
++            }
++        }
++        None
++    }
++
++    /// A table the host handed over, if it holds what every host of this draft has (the calls up to and including `assign_click`); a shorter or partial
++    /// table is no extension. What came after is asked for entry by entry, so a plugin built with a newer header keeps all an older host offers.
++    ///
++    /// # Safety
++    /// `table` must be null or point to a table whose first `size` bytes are readable, kept valid while the result is used.
++    pub unsafe fn from_table(table: *const c_void) -> Option<Self> {
++        if table.is_null() {
++            return None;
++        }
++        let t = unsafe { &*(table as *const Table) };
++        let needed = offset_of!(Table, assign_click) + size_of::<Option<unsafe extern "C" fn()>>();
++        if (t.size as usize) < needed
++            || t.generation.is_none()
++            || t.get.is_none()
++            || t.get_many.is_none()
++            || t.get_colors.is_none()
++            || t.assign_click.is_none()
++        {
++            return None;
++        }
++        Some(HostDisplay {
++            table: table as *const Table,
++        })
++    }
++
++    fn table(&self) -> &Table {
++        unsafe { &*self.table }
++    }
++
++    /// Whether the table is long enough to hold the entry that ends at `end` (an offset plus the entry's size).
++    fn holds(&self, end: usize) -> bool {
++        self.table().size as usize >= end
++    }
++
++    /// A number that moves whenever anything a plugin would draw from this changes, and otherwise stays put; never 0. Poll it each frame and re-read only
++    /// when it moved. The live values (`base`, `live_offset`, `offset_left`, `offset_right`) never move it.
++    pub fn generation(&self) -> u64 {
++        let t = self.table();
++        unsafe { (t.generation.unwrap())(t.ctx) }
++    }
++
++    /// Parameter `param_id`, or the quiet record when the host has nothing to say.
++    pub fn read(&self, param_id: u32) -> ParamDisplay {
++        let t = self.table();
++        let mut raw = RawRecord {
++            size: size_of::<RawRecord>() as u32,
++            host_control: -1,
++            ..Default::default()
++        };
++        if unsafe { (t.get.unwrap())(t.ctx, param_id, &mut raw) } {
++            ParamDisplay::from_raw(&raw)
++        } else {
++            ParamDisplay::default()
++        }
++    }
++
++    /// Parameters `ids` into `out` (the shorter of the two), from one snapshot, for an editor that reads every dial each frame. Every record is left whole:
++    /// the host's, or the quiet one. True only when the host answered.
++    pub fn read_many(&self, ids: &[u32], out: &mut [ParamDisplay]) -> bool {
++        const CHUNK: usize = 32;
++        let n = ids.len().min(out.len());
++        for o in out.iter_mut().take(n) {
++            *o = ParamDisplay::default();
++        }
++        let t = self.table();
++        let mut answered = n > 0;
++        let mut at = 0;
++        while at < n {
++            let take = (n - at).min(CHUNK);
++            let mut raws = [RawRecord {
++                size: size_of::<RawRecord>() as u32,
++                host_control: -1,
++                ..Default::default()
++            }; CHUNK];
++            if unsafe {
++                (t.get_many.unwrap())(t.ctx, ids[at..].as_ptr(), take as u32, raws.as_mut_ptr())
++            } {
++                for i in 0..take {
++                    out[at + i] = ParamDisplay::from_raw(&raws[i]);
++                }
++            } else {
++                answered = false;
++            }
++            at += take;
++        }
++        answered
++    }
++
++    /// The host's colours; a role an older host does not write stays the fallback. False in the second place when they are the fallbacks.
++    pub fn colors(&self) -> (HostColors, bool) {
++        let fallback = HostColors::default();
++        let t = self.table();
++        let rgb8 = |c: Rgb| -> Rgb8 {
++            Rgb8 {
++                red: c.0,
++                green: c.1,
++                blue: c.2,
++                reserved: 0,
++            }
++        };
++        let mut raw = RawColors {
++            size: size_of::<RawColors>() as u32,
++            mapped: rgb8(fallback.mapped),
++            modulated: rgb8(fallback.modulated),
++            armed: rgb8(fallback.armed),
++            left: rgb8(fallback.left),
++            right: rgb8(fallback.right),
++        };
++        let got = unsafe { (t.get_colors.unwrap())(t.ctx, &mut raw) };
++        if !got || (raw.size as usize) < offset_of!(RawColors, armed) + size_of::<Rgb8>() {
++            return (fallback, false);
++        }
++        let rgb = |c: Rgb8| Rgb(c.red, c.green, c.blue);
++        (
++            HostColors {
++                mapped: rgb(raw.mapped),
++                modulated: rgb(raw.modulated),
++                armed: rgb(raw.armed),
++                left: rgb(raw.left),
++                right: rgb(raw.right),
++            },
++            true,
++        )
++    }
++
++    /// A press on parameter `param_id`: true when the host took it as the user's pick (start no edit), false otherwise (handle the press as always).
++    pub fn assign_click(&self, param_id: u32) -> bool {
++        let t = self.table();
++        unsafe { (t.assign_click.unwrap())(t.ctx, param_id) }
++    }
++
++    /// A drag on parameter `param_id`: true when the host takes it (while assigning it sets how much the armed source moves the parameter). False with a
++    /// host that has no such entry; then send the press to `assign_click`. `travel` is how far the whole drag has come as a share of the parameter's
++    /// range, up positive (0 on `Begin`). The host suspends the assign itself while its own suspend key is held.
++    pub fn assign_drag(&self, param_id: u32, phase: DragPhase, travel: f64) -> bool {
++        let t = self.table();
++        match t.assign_drag {
++            Some(f)
++                if self.holds(
++                    offset_of!(Table, assign_drag) + size_of::<Option<unsafe extern "C" fn()>>(),
++                ) =>
++            unsafe { f(t.ctx, param_id, phase as u32, travel) },
++            _ => false,
++        }
++    }
++
++    /// Say once, per parameter, that this editor draws the parameter's control from the record's `base` (the host may then keep sending values over a hand).
++    /// False with a host that has no such entry.
++    pub fn draws_from_base(&self, param_id: u32) -> bool {
++        let t = self.table();
++        match t.draws_from_base {
++            Some(f)
++                if self.holds(
++                    offset_of!(Table, draws_from_base)
++                        + size_of::<Option<unsafe extern "C" fn()>>(),
++                ) =>
++            {
++                unsafe { f(t.ctx, param_id) };
++                true
++            }
++            _ => false,
++        }
++    }
++}
+diff --git a/nih_plug_vizia/src/editor.rs b/nih_plug_vizia/src/editor.rs
+index a285d86..f658af5 100644
+--- a/nih_plug_vizia/src/editor.rs
++++ b/nih_plug_vizia/src/editor.rs
+@@ -61,8 +61,31 @@ impl Editor for ViziaEditor {
+ 
+             // Any widget can change the parameters by emitting `ParamEvent` events. This model will
+             // handle them automatically.
++            // Looked up here, on the main thread, once per editor; `None` for any host without the extension.
++            let host_display = unsafe {
++                optin_guest::HostDisplay::find(|id| {
++                    context
++                        .host_extension(id)
++                        .map_or(std::ptr::null(), |e| e.extension)
++                })
++            };
++            // Nothing in the editor repaints when only the host's display changes (an assign starts, a route is made): look at its generation each tick.
++            if let Some(display) = host_display {
++                let seen = std::cell::Cell::new(0u64);
++                let timer = cx.add_timer(std::time::Duration::from_millis(33), None, move |cx, action| {
++                    if let TimerAction::Tick(_) = action {
++                        let now = display.generation();
++                        let live = widgets::host_marks::LIVE_MARK_DRAWN.swap(false, std::sync::atomic::Ordering::Relaxed);
++                        if seen.replace(now) != now || live {
++                            cx.needs_redraw();
++                        }
++                    }
++                });
++                cx.start_timer(timer);
++            }
+             widgets::ParamModel {
+                 context: context.clone(),
++                host_display,
+             }
+             .build(cx);
+ 
+diff --git a/nih_plug_vizia/src/widgets.rs b/nih_plug_vizia/src/widgets.rs
+index 01da500..faf5cd7 100644
+--- a/nih_plug_vizia/src/widgets.rs
++++ b/nih_plug_vizia/src/widgets.rs
+@@ -14,6 +14,7 @@ use vizia::prelude::*;
+ use super::ViziaState;
+ 
+ mod generic_ui;
++pub mod host_marks;
+ pub mod param_base;
+ mod param_button;
+ mod param_slider;
+@@ -112,6 +113,8 @@ pub enum GuiContextEvent {
+ /// [`ViziaEditor::spawn()`][super::ViziaEditor::spawn()].
+ pub(crate) struct ParamModel {
+     pub context: Arc<dyn GuiContext>,
++    /// The host's level-1 parameter modulation display table (Feathers opt-in), if the host offers it.
++    pub host_display: Option<optin_guest::HostDisplay>,
+ }
+ 
+ /// Handles interactions through `WindowEvent` for VIZIA GUIs by updating the `ViziaState`.
+diff --git a/nih_plug_vizia/src/widgets/host_marks.rs b/nih_plug_vizia/src/widgets/host_marks.rs
+new file mode 100644
+index 0000000..54fae51
+--- /dev/null
++++ b/nih_plug_vizia/src/widgets/host_marks.rs
+@@ -0,0 +1,116 @@
++//! What a host that offers the Feathers opt-in (level 1) says about a parameter, drawn on its slider: the reach of the host's modulation as a band from the base value,
++//! the live modulated value as a mark, and the assign glow.
++
++use nih_plug::prelude::ParamPtr;
++use optin_guest::{HostDisplay, Rgb, VALUE_HAS_BASE, VALUE_HAS_LIVE_OFFSET};
++use std::sync::atomic::{AtomicBool, Ordering};
++use vizia::prelude::*;
++use vizia::vg;
++
++/// Set by a mark that moves between host publications (the live offset): the editor redraws every tick while it is set. Otherwise it redraws when the host's generation moves.
++pub(crate) static LIVE_MARK_DRAWN: AtomicBool = AtomicBool::new(false);
++
++/// An overlay on a parameter slider. It draws nothing without something to say, and takes no input.
++pub struct HostMarks {
++    display: HostDisplay,
++    id: u32,
++    param_ptr: ParamPtr,
++    /// From a normalised value to where the slider shows it (a slider that renormalises its display needs this; the stock one does not).
++    map: Box<dyn Fn(f32) -> f32>,
++}
++
++impl HostMarks {
++    pub fn new(cx: &mut Context, data: (HostDisplay, u32, ParamPtr)) -> Handle<'_, Self> {
++        Self::new_mapped(cx, data, Box::new(|v| v))
++    }
++
++    pub fn new_mapped(
++        cx: &mut Context,
++        (display, id, param_ptr): (HostDisplay, u32, ParamPtr),
++        map: Box<dyn Fn(f32) -> f32>,
++    ) -> Handle<'_, Self> {
++        Self {
++            display,
++            id,
++            param_ptr,
++            map,
++        }
++        .build(cx, |_| {})
++        .width(Stretch(1.0))
++        .height(Stretch(1.0))
++        .hoverable(false)
++    }
++}
++
++/// The parameter's base value, normalised, when the host publishes one (it modulates the parameter through its value): what a slider that has said it draws from the base shows.
++pub fn base_norm(data: &(HostDisplay, u32, ParamPtr)) -> Option<f32> {
++    let record = data.0.read(data.1);
++    (record.value_flags & VALUE_HAS_BASE != 0)
++        .then(|| unsafe { data.2.preview_normalized(record.base as f32) })
++}
++
++/// What a slider shows as the parameter's value: the host's base when it publishes one, else the parameter's own unmodulated value.
++pub fn shown_base<P: nih_plug::prelude::Param>(
++    data: Option<(HostDisplay, u32, ParamPtr)>,
++    param: &P,
++) -> f32 {
++    data.and_then(|d| base_norm(&d))
++        .unwrap_or_else(|| param.unmodulated_normalized_value())
++}
++
++fn paint(c: Rgb, alpha: f32) -> vg::Paint {
++    vg::Paint::color(vg::Color::rgbaf(
++        f32::from(c.0) / 255.0,
++        f32::from(c.1) / 255.0,
++        f32::from(c.2) / 255.0,
++        alpha,
++    ))
++}
++
++impl View for HostMarks {
++    fn element(&self) -> Option<&'static str> {
++        Some("host-marks")
++    }
++
++    fn draw(&self, cx: &mut DrawContext, canvas: &mut Canvas) {
++        let b = cx.bounds();
++        if b.w <= 0.0 || b.h <= 0.0 {
++            return;
++        }
++        let record = self.display.read(self.id);
++        let (colors, _) = self.display.colors();
++        let base = base_norm(&(self.display, self.id, self.param_ptr))
++            .unwrap_or_else(|| unsafe { self.param_ptr.unmodulated_normalized_value() });
++
++        // The assign glow: a wash and a rim where a click would bind (less where it is already bound).
++        let glow = record.glow();
++        if glow > 0.0 {
++            let mut path = vg::Path::new();
++            path.rect(b.x, b.y, b.w, b.h);
++            canvas.fill_path(&path, &paint(colors.armed, 0.18 * glow));
++            let mut rim = paint(colors.armed, 0.9 * glow);
++            rim.set_line_width(cx.scale_factor() * 1.5);
++            canvas.stroke_path(&path, &rim);
++        }
++        // The reach: a band along the foot of the slider from the base value to where the modulation can take it.
++        if record.modulated() {
++            if let Some((lo, hi)) = record.reach_span(base) {
++                let (lo, hi) = ((self.map)(lo), (self.map)(hi));
++                let mut path = vg::Path::new();
++                path.rect(b.x + b.w * lo, b.y + b.h * 0.7, b.w * (hi - lo), b.h * 0.3);
++                canvas.fill_path(&path, &paint(colors.modulated, 0.85));
++            }
++        }
++        // The live modulated value, when the host publishes one (its offset is in the plugin's units: scaled to the normalised reach).
++        let span = record.reach_hi - record.reach_lo;
++        let norm = record.reach_hi_norm - record.reach_lo_norm;
++        if record.value_flags & VALUE_HAS_LIVE_OFFSET != 0 && span != 0.0 && norm != 0.0 {
++            LIVE_MARK_DRAWN.store(true, Ordering::Relaxed);
++            let at = (f64::from(base) + record.live_offset * norm / span).clamp(0.0, 1.0) as f32;
++            let at = (self.map)(at);
++            let mut path = vg::Path::new();
++            path.rect(b.x + b.w * at - cx.scale_factor(), b.y, cx.scale_factor() * 2.0, b.h);
++            canvas.fill_path(&path, &paint(colors.modulated, 1.0));
++        }
++    }
++}
+diff --git a/nih_plug_vizia/src/widgets/param_base.rs b/nih_plug_vizia/src/widgets/param_base.rs
+index caab346..f1012cd 100644
+--- a/nih_plug_vizia/src/widgets/param_base.rs
++++ b/nih_plug_vizia/src/widgets/param_base.rs
+@@ -14,6 +14,11 @@ pub struct ParamWidgetBase {
+     /// We're not allowed to store a reference to the parameter internally, at least not in the
+     /// struct that implements [`View`].
+     param_ptr: ParamPtr,
++    /// The host's level-1 display table and this parameter's id in it, when the host offers both.
++    host_assign: Option<(optin_guest::HostDisplay, u32)>,
++    /// While the host has taken a press as the start of its assign drag: where the pointer went down (y), and how far the drag has come.
++    host_drag: std::cell::Cell<Option<(f32, f32)>>,
++    host_travel: std::cell::Cell<f64>,
+ }
+ 
+ /// Data and lenses that can be used to draw the parameter widget. The [`param`][Self::param] field
+@@ -116,7 +121,68 @@ impl ParamWidgetBase {
+             .map(move |params| params_to_param(params).as_ptr())
+             .get(cx);
+ 
+-        Self { param_ptr }
++        let host_assign = cx.data::<super::ParamModel>().and_then(|model| {
++            Some((model.host_display?, model.context.param_host_id(param_ptr)?))
++        });
++
++        Self {
++            param_ptr,
++            host_assign,
++            host_drag: Default::default(),
++            host_travel: Default::default(),
++        }
++    }
++
++    /// What `HostMarks` needs to draw this parameter, when the host offers the extension. Also tells the host that the widget draws from the base value.
++    pub fn host_marks_data(&self) -> Option<(optin_guest::HostDisplay, u32, ParamPtr)> {
++        let (display, id) = self.host_assign?;
++        display.draws_from_base(id);
++        Some((display, id, self.param_ptr))
++    }
++
++    /// Offer the host a press on this parameter. True when the host took it as the user's pick of an assignment target: the
++    /// widget then starts no edit. False (and nothing happens) without the host's level-1 extension.
++    ///
++    /// `y` is the pointer's y on the press. The press starts the host's drag for the amount (`assign_drag`); a host without that entry gets
++    /// `assign_click` instead.
++    pub fn host_assign_press(&self, x: f32, y: f32) -> bool {
++        let Some((display, id)) = self.host_assign else {
++            return false;
++        };
++        if display.assign_drag(id, optin_guest::DragPhase::Begin, 0.0) {
++            self.host_drag.set(Some((x, y)));
++            self.host_travel.set(0.0);
++            true
++        } else {
++            display.assign_click(id)
++        }
++    }
++
++    /// The pointer moved to (`x`, `y`) (physical pixels, `scale` of them to a logical one) during the host's drag. The travel is the widget's own drag:
++    /// along the slider, the distance over its `width` (a drag the length of the slider is a travel of 1); or up the screen, the rise over 600 logical pixels
++    /// (the dial's distance). Whichever the pointer has moved further. `span` is the part of the parameter's range the slider's length stands for (1 for a
++    /// slider that shows all of it; a slider that shows a restricted range, as Diopser's safe mode does, passes the restricted part), so a travel is
++    /// always in the parameter's own normalised range, whatever the slider shows.
++    /// True while the host has the drag (the widget moves no value).
++    pub fn host_assign_move(&self, x: f32, y: f32, scale: f32, width: f32, span: f32) -> bool {
++        let (Some((display, id)), Some((x0, y0))) = (self.host_assign, self.host_drag.get()) else {
++            return false;
++        };
++        let along = if width > 0.0 { (x - x0) / width } else { 0.0 };
++        let up = (y0 - y) / scale.max(0.01) / 600.0;
++        let travel = f64::from(if along.abs() >= up.abs() { along } else { up } * span);
++        self.host_travel.set(travel);
++        display.assign_drag(id, optin_guest::DragPhase::Move, travel);
++        true
++    }
++
++    /// The button came up: end the host's drag, if it has one. True when it did.
++    pub fn host_assign_release(&self) -> bool {
++        let (Some((display, id)), Some(_)) = (self.host_assign, self.host_drag.take()) else {
++            return false;
++        };
++        display.assign_drag(id, optin_guest::DragPhase::End, self.host_travel.get());
++        true
+     }
+ 
+     /// Create a view using the a parameter's data. This is not tied to a particular
+diff --git a/nih_plug_vizia/src/widgets/param_slider.rs b/nih_plug_vizia/src/widgets/param_slider.rs
+index e355986..0127ad6 100644
+--- a/nih_plug_vizia/src/widgets/param_slider.rs
++++ b/nih_plug_vizia/src/widgets/param_slider.rs
+@@ -3,6 +3,7 @@
+ use nih_plug::prelude::Param;
+ use vizia::prelude::*;
+ 
++use super::host_marks::{shown_base, HostMarks};
+ use super::param_base::ParamWidgetBase;
+ use super::util::{self, ModifiersExt};
+ 
+@@ -101,8 +102,10 @@ impl ParamSlider {
+         // We'll visualize the difference between the current value and the default value if the
+         // default value lies somewhere in the middle and the parameter is continuous. Otherwise
+         // this approach looks a bit jarring.
++        let param_base = ParamWidgetBase::new(cx, params, params_to_param);
++        let host_marks = param_base.host_marks_data();
+         Self {
+-            param_base: ParamWidgetBase::new(cx, params, params_to_param),
++            param_base,
+ 
+             text_input_active: false,
+             drag_active: false,
+@@ -121,9 +124,9 @@ impl ParamSlider {
+ 
+                     // Can't use `.to_string()` here as that would include the modulation.
+                     let unmodulated_normalized_value_lens =
+-                        param_data.make_lens(|param| param.unmodulated_normalized_value());
+-                    let display_value_lens = param_data.make_lens(|param| {
+-                        param.normalized_value_to_string(param.unmodulated_normalized_value(), true)
++                        param_data.make_lens(move |param| shown_base(host_marks, param));
++                    let display_value_lens = param_data.make_lens(move |param| {
++                        param.normalized_value_to_string(shown_base(host_marks, param), true)
+                     });
+ 
+                     // The resulting tuple `(start_t, delta)` corresponds to the start and the
+@@ -178,6 +181,9 @@ impl ParamSlider {
+                                         make_preview_value_lens,
+                                         ParamSlider::label_override,
+                                     );
++                                    if let Some(data) = host_marks {
++                                        HostMarks::new(cx, data);
++                                    }
+                                 })
+                                 .hoverable(false);
+                             }
+@@ -463,6 +469,12 @@ impl View for ParamSlider {
+                     self.param_base
+                         .set_normalized_value(cx, self.param_base.default_normalized_value());
+                     self.param_base.end_set_parameter(cx);
++                } else if !self.text_input_active
++                    && self.param_base.host_assign_press(cx.mouse().cursorx, cx.mouse().cursory)
++                {
++                    // The host took the press as its assignment pick, and may take the drag for the amount: no edit starts.
++                    cx.capture();
++                    cx.set_active(true);
+                 } else if !self.text_input_active {
+                     // The `!self.text_input_active` check shouldn't be needed, but the textbox does
+                     // not consume the mouse down event. So clicking on the textbox to move the
+@@ -506,7 +518,11 @@ impl View for ParamSlider {
+                 meta.consume();
+             }
+             WindowEvent::MouseUp(MouseButton::Left) => {
+-                if self.drag_active {
++                if self.param_base.host_assign_release() {
++                    cx.release();
++                    cx.set_active(false);
++                    meta.consume();
++                } else if self.drag_active {
+                     self.drag_active = false;
+                     cx.release();
+                     cx.set_active(false);
+@@ -516,8 +532,10 @@ impl View for ParamSlider {
+                     meta.consume();
+                 }
+             }
+-            WindowEvent::MouseMove(x, _y) => {
+-                if self.drag_active {
++            WindowEvent::MouseMove(x, y) => {
++                if self.param_base.host_assign_move(*x, *y, cx.scale_factor(), cx.bounds().w, 1.0) {
++                    meta.consume();
++                } else if self.drag_active {
+                     // If shift is being held then the drag should be more granular instead of
+                     // absolute
+                     if cx.modifiers().shift() {
+diff --git a/plugins/diopser/src/editor/slider.rs b/plugins/diopser/src/editor/slider.rs
+index 6e2f412..d12c0bc 100644
+--- a/plugins/diopser/src/editor/slider.rs
++++ b/plugins/diopser/src/editor/slider.rs
+@@ -18,6 +18,7 @@
+ 
+ use nih_plug::prelude::Param;
+ use nih_plug_vizia::vizia::prelude::*;
++use nih_plug_vizia::widgets::host_marks::{shown_base, HostMarks};
+ use nih_plug_vizia::widgets::param_base::ParamWidgetBase;
+ use nih_plug_vizia::widgets::util::{self, ModifiersExt};
+ 
+@@ -90,8 +91,10 @@ impl RestrictedParamSlider {
+         FMap: Fn(&Params) -> &P + Copy + 'static,
+     {
+         // See the original `ParamSlider` implementation for more details.
++        let param_base = ParamWidgetBase::new(cx, params, params_to_param);
++        let host_marks = param_base.host_marks_data();
+         Self {
+-            param_base: ParamWidgetBase::new(cx, params, params_to_param),
++            param_base,
+ 
+             renormalize_display: Box::new(renormalize_display.clone()),
+             renormalize_event: Box::new(renormalize_event),
+@@ -107,8 +110,8 @@ impl RestrictedParamSlider {
+             cx,
+             ParamWidgetBase::build_view(params, params_to_param, move |cx, param_data| {
+                 // Can't use `.to_string()` here as that would include the modulation.
+-                let display_value_lens = param_data.make_lens(|param| {
+-                    param.normalized_value_to_string(param.unmodulated_normalized_value(), true)
++                let display_value_lens = param_data.make_lens(move |param| {
++                    param.normalized_value_to_string(shown_base(host_marks, param), true)
+                 });
+ 
+                 // The resulting tuple `(start_t, delta)` corresponds to the start and the
+@@ -121,7 +124,7 @@ impl RestrictedParamSlider {
+                         Self::compute_fill_start_delta(
+                             renormalize_display(param.default_normalized_value()),
+                             param.step_count(),
+-                            renormalize_display(param.unmodulated_normalized_value()),
++                            renormalize_display(shown_base(host_marks, param)),
+                         )
+                     })
+                 };
+@@ -130,6 +133,7 @@ impl RestrictedParamSlider {
+                 // plugins with hosts that support this), then this is the difference
+                 // between the 'true' value and the current value after modulation has been
+                 // applied. This follows the same format as `fill_start_delta_lens`.
++                let marks_map = renormalize_display.clone();
+                 let modulation_start_delta_lens = param_data.make_lens(move |param| {
+                     Self::compute_modulation_fill_start_delta(
+                         renormalize_display(param.modulated_normalized_value()),
+@@ -155,6 +159,9 @@ impl RestrictedParamSlider {
+                                     modulation_start_delta_lens,
+                                 );
+                                 Self::slider_label_view(cx, display_value_lens);
++                                if let Some(data) = host_marks {
++                                    HostMarks::new_mapped(cx, data, Box::new(marks_map.clone()));
++                                }
+                             })
+                             .hoverable(false);
+                         }
+@@ -323,6 +330,10 @@ impl View for RestrictedParamSlider {
+                     self.param_base
+                         .set_normalized_value(cx, self.param_base.default_normalized_value());
+                     self.param_base.end_set_parameter(cx);
++                } else if self.param_base.host_assign_press(cx.mouse().cursorx, cx.mouse().cursory) {
++                    // The host took the press as its assignment pick, and may take the drag for the amount: no edit starts.
++                    cx.capture();
++                    cx.set_active(true);
+                 } else {
+                     self.drag_active = true;
+                     cx.capture();
+@@ -363,7 +374,11 @@ impl View for RestrictedParamSlider {
+                 meta.consume();
+             }
+             WindowEvent::MouseUp(MouseButton::Left) => {
+-                if self.drag_active {
++                if self.param_base.host_assign_release() {
++                    cx.release();
++                    cx.set_active(false);
++                    meta.consume();
++                } else if self.drag_active {
+                     self.drag_active = false;
+                     cx.release();
+                     cx.set_active(false);
+@@ -373,8 +388,17 @@ impl View for RestrictedParamSlider {
+                     meta.consume();
+                 }
+             }
+-            WindowEvent::MouseMove(x, _y) => {
+-                if self.drag_active {
++            WindowEvent::MouseMove(x, y) => {
++                if self.param_base.host_assign_move(
++                    *x,
++                    *y,
++                    cx.scale_factor(),
++                    cx.bounds().w,
++                    // The slider's length is the restricted range in safe mode: a travel is a part of the parameter's own range
++                    (self.renormalize_event)(1.0) - (self.renormalize_event)(0.0),
++                ) {
++                    meta.consume();
++                } else if self.drag_active {
+                     // If shift is being held then the drag should be more granular instead of
+                     // absolute
+                     if cx.modifiers().shift() {

@@ -1,0 +1,13 @@
+diff --git a/minitosis/src/lib.rs b/minitosis/src/lib.rs
+index 11424ff..3a3c9b1 100644
+--- a/minitosis/src/lib.rs
++++ b/minitosis/src/lib.rs
+@@ -306,7 +306,7 @@ impl Plugin for Minitosis {
+         tiny_skia_widgets::mseg::WaveControls::prepare_state(state, state::bank_kinds().len());
+     }
+ 
+-    const NAME: &'static str = "Minitosis";
++    const NAME: &'static str = "Minitosis-feathers";
+     const VENDOR: &'static str = "mpd";
+     const URL: &'static str = "";
+     const EMAIL: &'static str = "";

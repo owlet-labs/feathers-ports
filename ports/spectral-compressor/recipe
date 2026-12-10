@@ -1,0 +1,6 @@
+published=yes
+package=spectral_compressor
+upstream_name="Spectral Compressor"
+build_name="Spectral-Compressor-feathers"
+upstream_clap_id=nl.robbertvanderhelm.spectral-compressor
+lib=libspectral_compressor.so

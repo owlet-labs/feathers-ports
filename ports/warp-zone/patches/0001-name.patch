@@ -1,0 +1,13 @@
+diff --git a/warp-zone/src/lib.rs b/warp-zone/src/lib.rs
+index 58de964..e36b58f 100644
+--- a/warp-zone/src/lib.rs
++++ b/warp-zone/src/lib.rs
+@@ -257,7 +257,7 @@ fn downsample_magnitudes(
+ // ── Plugin impl ────────────────────────────────────────────────────────────────
+ 
+ impl Plugin for WarpZone {
+-    const NAME: &'static str = "Warp Zone";
++    const NAME: &'static str = "Warp-Zone-feathers";
+     const VENDOR: &'static str = "mpd";
+     const URL: &'static str = "";
+     const EMAIL: &'static str = "";

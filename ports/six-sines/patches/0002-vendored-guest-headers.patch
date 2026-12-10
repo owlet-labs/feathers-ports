@@ -1,0 +1,635 @@
+diff --git a/libs/sst/sst-jucegui/include/guest/opt_in.h b/libs/sst/sst-jucegui/include/guest/opt_in.h
+new file mode 100644
+index 0000000..e0e7bc5
+--- /dev/null
++++ b/libs/sst/sst-jucegui/include/guest/opt_in.h
+@@ -0,0 +1,47 @@
++/*
++ * Copyright © 2026 Owlet Records
++ * SPDX-License-Identifier: MIT
++ *
++ * This file is part of the Feathers Device SDK, which is MIT-licensed (see LICENSE in the SDK's
++ * root) so that devices of any licence, open or closed, may build against it. Feathers itself,
++ * which vendors this SDK, is GPL-3.0-or-later.
++ */
++
++/*
++ * The colour type (`optin_rgb8`) is part of level 1 and stable; the rest of this file is shared by levels 2 and 3 and is alpha: a draft that may change without notice
++ * and without a fallback for plugins built against an earlier draft.
++ *
++ * These headers are MIT-licensed. A plugin that talks to Feathers only through CLAP and these headers is covered by the additional permission in
++ * LICENSE-EXCEPTION.md at the root of the Feathers repository.
++ */
++
++/*
++ * THE OPT-IN FAMILY'S SHARED PLAIN TYPES (see the rule at the top of `param_mod_display.h`): what more than one level uses, so
++ * no level's header has to include another's. Plain C, no calls.
++ */
++
++#ifndef OPTIN_OPT_IN_H
++#define OPTIN_OPT_IN_H
++
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* A COLOUR, 8 bits a channel. */
++typedef struct optin_rgb8 {
++	uint8_t red;
++	uint8_t green;
++	uint8_t blue;
++	uint8_t reserved;
++} optin_rgb8;
++
++/* THE LONGEST NAME A LEVEL CARRIES, terminator included (CLAP's own name size). */
++#define OPTIN_NAME_SIZE 256
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* OPTIN_OPT_IN_H */
+diff --git a/libs/sst/sst-jucegui/include/guest/param_mod_display.h b/libs/sst/sst-jucegui/include/guest/param_mod_display.h
+new file mode 100644
+index 0000000..3bbb139
+--- /dev/null
++++ b/libs/sst/sst-jucegui/include/guest/param_mod_display.h
+@@ -0,0 +1,216 @@
++/*
++ * Copyright © 2026 Owlet Records
++ * SPDX-License-Identifier: MIT
++ *
++ * This file is part of the Feathers Device SDK, which is MIT-licensed (see LICENSE in the SDK's
++ * root) so that devices of any licence, open or closed, may build against it. Feathers itself,
++ * which vendors this SDK, is GPL-3.0-or-later.
++ */
++
++/*
++ * STABLE (v1). Level 1 is stable: the host will keep answering it through the 0.x line and one major version after. Records and the host table are
++ * size-prefixed and append-only: a field may be added at the end, never moved, resized or reinterpreted, and a reader takes no more than the writer wrote.
++ * A change of meaning is a new id, `.v2`, never an edit of this one. Levels 2 and 3 are alpha (see their headers).
++ *
++ * These headers are MIT-licensed. A plugin that talks to Feathers only through CLAP and these headers is covered by the additional permission in
++ * LICENSE-EXCEPTION.md at the root of the Feathers repository.
++ */
++
++/*
++ * THE OPT-IN, AND HOW A LEVEL IS ADDED (this rule holds for every header of the family):
++ *   1. A level's headers are under guest/: its tables in plain C and, where it has them, helpers and events of its own (level 1:
++ *      `param_mod_display.h`, `_guest.h`, `_draw.h`; level 2: `mod_outputs.h`; level 3: `declaration.h`, `declared_display.h`, `control_events.h`). Plain
++ *      types more than one level uses live in `opt_in.h`, the only header a level may include that is not its own.
++ *   2. Each of its ids is "com.owletrecords.opt-in.<name>.draft/<n>" while the level is a draft, and "com.owletrecords.opt-in.<name>.v<n>" once it is stable, found
++ *      through the format's own query (CLAP: get_extension).
++ *   3. Its names begin `optin_` or `OPTIN_`; every struct and table begins with `uint32_t size`.
++ *   4. A table carries its own opaque context, passed back as the first argument of each call: no format type in a signature.
++ *   5. A level never requires another: each is useful alone, and a party that knows only some levels ignores the rest.
++ *
++ * LEVEL 1, PARAM MOD DISPLAY: a host tells a plugin how each of its parameters is being modulated and whether the user is
++ * assigning, so the plugin's own editor can draw it on its own controls: a ring for the reach of the host's modulation, a glow
++ * while the user is picking a parameter, and a click that picks one. CLAP already carries the instantaneous offset (`param_mod`)
++ * and a mapping colour (`param-indication`); neither says how FAR the modulation can move a parameter, nor that the host is
++ * waiting for a pick.
++ *
++ * FORMATS. The table and the record are format-independent: plain data and calls on the table's own context. The id string
++ * below is the CLAP binding (the host returns the table from `get_extension`); another format hands over the same table its own way.
++ *
++ * A REVISION THAT CHANGES MEANING TAKES A NEW ID (`.v2`), never an edit. A reader takes no more than the writer wrote (the `size` fields),
++ * and a field past that is absent (zero), never garbage. The host table and the record are append-only for that reason.
++ *
++ * THREADS. Every call is [thread-safe]: a plugin's editor commonly draws and handles input on a thread of its own (an X11
++ * event loop), not the host's main thread, so a read must be legal there. The host answers from a snapshot it publishes on its
++ * main thread; nothing is allocated, nothing blocks for long, nothing is called back. Never call from the audio thread.
++ *
++ * VALUES. Reach is an OFFSET from the parameter's base value, signed, NOT clamped, given twice: in the plugin's own value space
++ * (`reach_lo`/`reach_hi`, the units its parameter declarations give; CLAP: `params.get_info`), and as FRACTIONS OF THE DECLARED RANGE
++ * (`reach_lo_norm`/`reach_hi_norm`; a stepped parameter's fraction is of its full range, not of a step). A widget on a dial whose
++ * position is the parameter's normalised value uses the fractions and needs no knowledge of units; one that draws in a display
++ * mapping of its own maps `base + reach_lo .. base + reach_hi` through it. Either way it clamps to the range, as it clamps the value.
++ *
++ * CACHING. Everything but a record's LIVE VALUES (`base`, `live_offset`, `offset_left`, `offset_right`) changes only when
++ * `generation` moves, and an editor may cache it by generation. The live values change with every block and never move it: an editor
++ * that draws one reads it each frame.
++ *
++ * WITHOUT IT: while the extension is absent or `get` answers false, a plugin draws nothing beyond what it draws today.
++ *
++ * THIS LEVEL IS BY PARAMETER ID ONLY. A control a plugin declares by key (level 3) is asked for in `declared_display.h`, with this same record.
++ *
++ * Only plain data crosses: no string, no pointer the host keeps, no pointer the plugin must free.
++ */
++
++#ifndef OPTIN_PARAM_MOD_DISPLAY_H
++#define OPTIN_PARAM_MOD_DISPLAY_H
++
++#include "guest/opt_in.h"
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* The CLAP binding: the id a plugin passes to `clap_host.get_extension`. */
++#define OPTIN_EXT_PARAM_MOD_DISPLAY "com.owletrecords.opt-in.param-mod-display.v1"
++/* THE DRAFTS BEFORE v1, which a host keeps answering with the same table: a plugin built against one finds it by its id, and one that finds no v1 asks for these in
++ * turn. Draft 5 is v1 as frozen; what it changed over 4: the table ends at `draws_from_base` (the
++ * entries for a control declared by key moved to `declared_display.h`), and `host_control` is reserved. A plugin built against 4 reads this table by its
++ * `size`, so it finds no entry for a declared control and no label, and draws as before otherwise. What 4 changed: a host sends values over a hand only
++ * to a plugin that has said it draws from the base, where under 3 reading the record said so (a 3 table has no `draws_from_base`). */
++#define OPTIN_EXT_PARAM_MOD_DISPLAY_DRAFT5 "com.owletrecords.opt-in.param-mod-display.draft/5"
++#define OPTIN_EXT_PARAM_MOD_DISPLAY_BEFORE "com.owletrecords.opt-in.param-mod-display.draft/4"
++#define OPTIN_EXT_PARAM_MOD_DISPLAY_BEFORE_THAT "com.owletrecords.opt-in.param-mod-display.draft/3"
++
++/* WHAT IS TRUE OF ONE PARAMETER (`optin_param_mod_display.flags`). */
++/* A host control drives this parameter. */
++#define OPTIN_PARAM_MOD_DISPLAY_MAPPED (1u << 0)
++/* The host's modulation can move it: `reach_lo` .. `reach_hi` is not 0 .. 0. */
++#define OPTIN_PARAM_MOD_DISPLAY_MODULATED (1u << 1)
++/* The host is in assign mode: it waits for the user to pick a parameter (the same for every parameter). */
++#define OPTIN_PARAM_MOD_DISPLAY_ASSIGNING (1u << 2)
++/* Assigning, and a click on this parameter would BIND it: the one a widget marks most strongly while the host is assigning. */
++#define OPTIN_PARAM_MOD_DISPLAY_ASSIGNABLE (1u << 3)
++/* A STEREO MODULATION REACHES IT NOW (a control the plugin declared stereo, `declaration.h`): `offset_left` and `offset_right` say what
++ * each ear is given. */
++#define OPTIN_PARAM_MOD_DISPLAY_STEREO (1u << 5)
++
++/* WHICH OF THE OPTIONAL VALUES ARE SET (`optin_param_mod_display.value_flags`). */
++/* `base` holds the parameter's base value. */
++#define OPTIN_PARAM_MOD_DISPLAY_HAS_BASE (1u << 0)
++/* `live_offset` holds the host's modulation offset now. */
++#define OPTIN_PARAM_MOD_DISPLAY_HAS_LIVE_OFFSET (1u << 1)
++
++/* ONE PARAMETER, as the host last published it. The plugin sets `size` to `sizeof(optin_param_mod_display)` before the call; the
++ * host writes at most that many bytes and sets `size` to what it wrote. */
++typedef struct optin_param_mod_display {
++	uint32_t size;
++	uint32_t flags;
++	/* The reach of the host's modulation: the lowest and highest offset it can add to the base, in the plugin's units. 0, 0 when
++	 * nothing modulates it. A one-way modulation has one end at 0. */
++	double reach_lo;
++	double reach_hi;
++	/* The same reach as signed fractions of the parameter's declared range (see VALUES). */
++	double reach_lo_norm;
++	double reach_hi_norm;
++	/* RESERVED: a host gives -1, and a plugin ignores it. (It once named the host's own control; how a host numbers or labels its controls is not
++	 * the plugin's to show.) */
++	int32_t host_control;
++	/* Which of `base` and `live_offset` are set. */
++	uint32_t value_flags;
++	/* A PLUGIN THAT DRAWS A CONTROL FROM `base`, and has said so (`draws_from_base`), does so under its own gesture too: the host may
++	 * then go on sending base + offset as values while the hand is on it, taking the plugin's output values of the gesture as the base.
++	 * So the plugin does not move its control by a value event it receives then, and puts out only what the hand sets, never a value it
++	 * was sent. A plugin that has not said so is sent nothing over its hand.
++	 *
++	 * `live_offset` ALONE (no base) is what a host gives for a control the plugin declares (`declaration.h`): its modulation reaches the
++	 * plugin as control events, which an editor does not hear, and the plugin's own value is the base.
++	 *
++	 * BOTH ARE ALSO SET BY HOSTS THAT MODULATE DESTRUCTIVELY (a format with no separate modulation offset, where the host moves the value
++	 * itself and the plugin cannot tell base from modulated): the base value and the host's offset now, in the plugin's units. A
++	 * CLAP host that modulates a parameter through its value (one not flagged modulatable) sets them too; where it modulates by
++	 * `param_mod` it leaves both invalid, and the plugin uses its own values. */
++	double base;
++	double live_offset;
++	/* WITH THE FLAG `STEREO`: what the host's modulation adds to each ear now, in the parameter's units; 0 without it. Read them afresh each
++	 * time: they never move `generation` (the flag does). The reach above stays one reach for both ears. */
++	double offset_left;
++	double offset_right;
++} optin_param_mod_display;
++
++/* THE HOST'S COLOURS, one per role, so the plugin's marks match the host's own. `size` as for the record. */
++typedef struct optin_param_mod_display_colors {
++	uint32_t size;
++	/* A parameter a host control drives. */
++	optin_rgb8 mapped;
++	/* The reach ring. */
++	optin_rgb8 modulated;
++	/* The assign glow (drawn strongest where a click would bind). */
++	optin_rgb8 armed;
++	/* The marks of the two ears of a stereo modulation (the flag `STEREO`). */
++	optin_rgb8 left;
++	optin_rgb8 right;
++} optin_param_mod_display_colors;
++
++/* THE HOST'S SIDE. `size` is `sizeof(optin_host_param_mod_display)` as the host was built: a plugin calls an entry only if it lies
++ * within `size` and is not null. `ctx` is the host's, passed back unchanged as each call's first argument. */
++typedef struct optin_host_param_mod_display {
++	uint32_t size;
++	void* ctx;
++
++	/* A NUMBER THAT MOVES WHENEVER ANYTHING A PLUGIN WOULD DRAW FROM THIS EXTENSION CHANGES (a flag, a reach, a colour), and
++	 * otherwise stays put: a plugin polls it each frame and re-reads only when it moved. Never 0. `base` and `live_offset` never
++	 * move it (they change every block): a plugin that uses them reads them each frame.
++	 * [thread-safe] */
++	uint64_t (*generation)(void* ctx);
++
++	/* PARAMETER `param_id` (the plugin's own parameter id), for a retained-mode editor that reads one when it changed. False only when
++	 * the host has nothing to say about any parameter; a parameter the host does not drive answers true with flags 0 (or
++	 * ASSIGNING/ASSIGNABLE while assigning).
++	 * [thread-safe] */
++	bool (*get)(void* ctx, uint32_t param_id, optin_param_mod_display* out);
++
++	/* `n` PARAMETERS AT ONCE, from one snapshot (an immediate-mode editor reads every dial each frame): `out[i]` for `ids[i]`, each
++	 * with its own `size` set by the plugin, as for `get`. False as for `get`.
++	 * [thread-safe] */
++	bool (*get_many)(void* ctx, const uint32_t* ids, uint32_t n, optin_param_mod_display* out);
++
++	/* THE HOST'S COLOURS. False leaves `out` untouched: the plugin uses its own.
++	 * [thread-safe] */
++	bool (*get_colors)(void* ctx, optin_param_mod_display_colors* out);
++
++	/* THE USER CLICKED PARAMETER `param_id` IN THE PLUGIN'S EDITOR WHILE ASSIGNING. True whenever the host is assigning: the click is
++	 * the host's, and the plugin starts no value edit. On an unbound parameter it is the pick (the host binds on its main thread soon,
++	 * and `generation` moves); on a bound one it changes nothing. False: the host is not assigning,
++	 * nothing happened, and the plugin handles the click as it always would.
++	 * [thread-safe] */
++	bool (*assign_click)(void* ctx, uint32_t param_id);
++
++	/* THE USER IS DRAGGING ON PARAMETER `param_id` IN THE PLUGIN'S EDITOR: while assigning, that sets how much the host's armed source
++	 * moves it, as the same drag on the host's own control would (the host makes the route if there is none). Call it with
++	 * OPTIN_PMD_DRAG_BEGIN on the press, MOVE as the pointer goes and END on release; `travel` is how far the whole drag has come as a
++	 * share of the parameter's range, up positive (0 on BEGIN). THE AMOUNT IS THE HOST'S, by the rules of its own control: a source that did
++	 * not move the parameter yet begins at 0.4 of its range; the travel adds to that, or to the amount that stood, held within twice the
++	 * range either way; a drag let go within 0.03 of nothing removes the route. True: the drag is the host's, and the plugin moves no value for it (a
++	 * press taken here is not also sent to `assign_click`). False on BEGIN: handle the press as always. WHETHER THE HOST SUSPENDS ITS ASSIGN
++	 * (it does while its own suspend key is held: the assign flags go and this answers false) is the host's behaviour, not part of this contract: a plugin obeys the flags it is given.
++	 * [thread-safe] */
++	bool (*assign_drag)(void* ctx, uint32_t param_id, uint32_t phase, double travel);
++
++	/* THE PLUGIN'S EDITOR DRAWS PARAMETER `param_id`'s CONTROL FROM THE RECORD'S `base` wherever the record has one (see `base`): said once
++	 * for each such parameter, and it stands for the instance's life. A parameter no record gives a base takes no harm from it.
++	 * [thread-safe] */
++	void (*draws_from_base)(void* ctx, uint32_t param_id);
++} optin_host_param_mod_display;
++
++/* WHERE A DRAG STANDS (`assign_drag`'s `phase`). */
++#define OPTIN_PMD_DRAG_BEGIN 0u
++#define OPTIN_PMD_DRAG_MOVE 1u
++#define OPTIN_PMD_DRAG_END 2u
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* OPTIN_PARAM_MOD_DISPLAY_H */
+diff --git a/libs/sst/sst-jucegui/include/guest/param_mod_display_draw.h b/libs/sst/sst-jucegui/include/guest/param_mod_display_draw.h
+new file mode 100644
+index 0000000..1a77268
+--- /dev/null
++++ b/libs/sst/sst-jucegui/include/guest/param_mod_display_draw.h
+@@ -0,0 +1,160 @@
++/*
++ * Copyright © 2026 Owlet Records
++ * SPDX-License-Identifier: MIT
++ *
++ * This file is part of the Feathers Device SDK, which is MIT-licensed (see LICENSE in the SDK's
++ * root) so that devices of any licence, open or closed, may build against it. Feathers itself,
++ * which vendors this SDK, is GPL-3.0-or-later.
++ */
++
++/*
++ * STABLE (v1). Level 1 is stable: the host will keep answering it through the 0.x line and one major version after. Records and the host table are
++ * size-prefixed and append-only: a field may be added at the end, never moved, resized or reinterpreted, and a reader takes no more than the writer wrote.
++ * A change of meaning is a new id, `.v2`, never an edit of this one. Levels 2 and 3 are alpha (see their headers).
++ *
++ * These headers are MIT-licensed. A plugin that talks to Feathers only through CLAP and these headers is covered by the additional permission in
++ * LICENSE-EXCEPTION.md at the root of the Feathers repository.
++ */
++
++/*
++ * PARAM MOD DISPLAY, DRAWING HELPERS, OPTIONAL: for a plugin that wants its marks to look like the host's own knobs. The host's colours with
++ * fallbacks, a dial's geometry and the assign glow's strength. Nothing here talks to a host but the colour read; a widget with a look of its own
++ * needs none of it (`param_mod_display_guest.h` has everything that does).
++ */
++
++#ifndef OPTIN_PARAM_MOD_DISPLAY_DRAW_H
++#define OPTIN_PARAM_MOD_DISPLAY_DRAW_H
++
++#include "guest/param_mod_display_guest.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* THE COLOURS A WIDGET USES WITHOUT A HOST'S: a teal for "a host drives this", and one blue for the reach ring and the glow. */
++#define OPTIN_PMD_FALLBACK_MAPPED_RGB 0x2AB7A8u
++#define OPTIN_PMD_FALLBACK_MODULATED_RGB 0x92A4F2u
++#define OPTIN_PMD_FALLBACK_ARMED_RGB 0x92A4F2u
++#define OPTIN_PMD_FALLBACK_LEFT_RGB 0x3FD0FFu
++#define OPTIN_PMD_FALLBACK_RIGHT_RGB 0xFF5FD2u
++
++static inline optin_rgb8 optin_pmd_rgb8(uint32_t rgb) {
++	optin_rgb8 c;
++	c.red = (uint8_t)((rgb >> 16) & 0xFFu);
++	c.green = (uint8_t)((rgb >> 8) & 0xFFu);
++	c.blue = (uint8_t)(rgb & 0xFFu);
++	c.reserved = 0;
++	return c;
++}
++
++/* THE HOST'S COLOURS INTO `out`, or the fallbacks; true when they are the host's. */
++static inline bool optin_pmd_colors(const optin_host_param_mod_display* ext, optin_param_mod_display_colors* out) {
++	out->size = (uint32_t)sizeof(*out);
++	out->mapped = optin_pmd_rgb8(OPTIN_PMD_FALLBACK_MAPPED_RGB);
++	out->modulated = optin_pmd_rgb8(OPTIN_PMD_FALLBACK_MODULATED_RGB);
++	out->armed = optin_pmd_rgb8(OPTIN_PMD_FALLBACK_ARMED_RGB);
++	out->left = optin_pmd_rgb8(OPTIN_PMD_FALLBACK_LEFT_RGB);
++	out->right = optin_pmd_rgb8(OPTIN_PMD_FALLBACK_RIGHT_RGB);
++	if (ext == NULL) {
++		return false;
++	}
++	optin_param_mod_display_colors got = *out; /* a role an older host does not write stays the fallback */
++	if (!ext->get_colors(ext->ctx, &got) || got.size < offsetof(optin_param_mod_display_colors, armed) + sizeof(got.armed)) {
++		return false;
++	}
++	*out = got;
++	return true;
++}
++
++/* ---------------------------------------------------------------------------------------------------------------------- */
++/* GEOMETRY (pure: no host, no state)                                                                                     */
++/* ---------------------------------------------------------------------------------------------------------------------- */
++
++static inline float optin_pmd_clamp01_(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
++
++/* THE REACH ON A DIAL WHOSE POSITION IS THE PARAMETER'S NORMALISED VALUE (the common case): from `base_norm + reach_lo_norm` to
++ * `base_norm + reach_hi_norm`, each end clamped to 0..1, `*lo <= *hi`. False (and both ends at the base) when nothing modulates it.
++ * `base_norm` is the widget's own unmodulated position. */
++static inline bool optin_pmd_reach_span(float base_norm, const optin_param_mod_display* d, float* lo, float* hi) {
++	const float at = optin_pmd_clamp01_(base_norm);
++	*lo = at;
++	*hi = at;
++	if (d == NULL || (d->reach_lo_norm == 0.0 && d->reach_hi_norm == 0.0)) {
++		return false;
++	}
++	const float a = optin_pmd_clamp01_((float)((double)base_norm + d->reach_lo_norm));
++	const float b = optin_pmd_clamp01_((float)((double)base_norm + d->reach_hi_norm));
++	*lo = a < b ? a : b;
++	*hi = a < b ? b : a;
++	return *hi > *lo;
++}
++
++/* THE REACH ON A DIAL THAT DRAWS IN A DISPLAY MAPPING OF ITS OWN: `to_dial(user, value)` turns a value in the plugin's units into
++ * the dial's 0..1 position, and the reach's two ends, `base + reach_lo` and `base + reach_hi`, are put through it (then clamped,
++ * `*lo <= *hi`). EXAMPLE: a gain dial drawn linearly in dB over -60..+60 whose parameter is a linear gain passes a `to_dial` of
++ * `(20 * log10(value) + 60) / 120`; the normalised reach would put that arc where the parameter's own skew puts it, not the dial's.
++ * False (and both ends at the base's position) when nothing modulates it. */
++static inline bool optin_pmd_reach_span_mapped(double base, const optin_param_mod_display* d, float (*to_dial)(void* user, double value), void* user,
++                                               float* lo, float* hi) {
++	const float at = optin_pmd_clamp01_(to_dial(user, base));
++	*lo = at;
++	*hi = at;
++	if (d == NULL || (d->reach_lo == 0.0 && d->reach_hi == 0.0)) {
++		return false;
++	}
++	const float a = optin_pmd_clamp01_(to_dial(user, base + d->reach_lo));
++	const float b = optin_pmd_clamp01_(to_dial(user, base + d->reach_hi));
++	*lo = a < b ? a : b;
++	*hi = a < b ? b : a;
++	return *hi > *lo;
++}
++
++/* THE ROTARY SWEEP: 270 degrees with the gap at the bottom, normalised 0 at seven o'clock, 0.5 straight up, 1 at five o'clock.
++ * Angles in radians in screen convention: 0 at three o'clock, positive clockwise (y grows downward). Straight up is -pi/2. */
++#define OPTIN_PMD_PI_F 3.14159265358979323846f
++#define OPTIN_PMD_ARC_UP (-0.5f * OPTIN_PMD_PI_F)
++#define OPTIN_PMD_HALF_SWEEP (0.75f * OPTIN_PMD_PI_F)
++
++/* THE ANGLE OF NORMALISED VALUE `v` (clamped) on the sweep: -5pi/4 at 0, pi/4 at 1. Add 2pi for a convention whose start is
++ * +3pi/4 (135 degrees); the point drawn is the same. */
++static inline float optin_pmd_angle(float v) {
++	return OPTIN_PMD_ARC_UP - OPTIN_PMD_HALF_SWEEP + 2.0f * OPTIN_PMD_HALF_SWEEP * optin_pmd_clamp01_(v);
++}
++
++/* THE ARC FROM NORMALISED `lo` TO `hi` (clamped; either order): its start and end angles, `*from <= *to`. A widget whose arc call
++ * takes a centre and a half extent passes `(from + to) / 2` and `(to - from) / 2`. */
++static inline void optin_pmd_arc(float lo, float hi, float* from, float* to) {
++	const float a = optin_pmd_angle(lo);
++	const float b = optin_pmd_angle(hi);
++	*from = a < b ? a : b;
++	*to = a < b ? b : a;
++}
++
++/* THE LINEAR SPAN FROM NORMALISED `lo` TO `hi` along a track `length` long, from its minimum end: `*x0 <= *x1`. A vertical
++ * slider whose minimum is at the bottom draws from `length - *x1` to `length - *x0`. */
++static inline void optin_pmd_track_span(float lo, float hi, float length, float* x0, float* x1) {
++	const float a = optin_pmd_clamp01_(lo) * length;
++	const float b = optin_pmd_clamp01_(hi) * length;
++	*x0 = a < b ? a : b;
++	*x1 = a < b ? b : a;
++}
++
++/* HOW STRONGLY A CONTROL GLOWS, 0..1, from its flags: not at all unless the host is assigning; at FULL strength where a click
++ * would bind (ASSIGNABLE: the place to click); at `OPTIN_PMD_GLOW_BOUND` on a parameter already bound
++ * included (a click there changes nothing; the glow says "a host control is here"). */
++#define OPTIN_PMD_GLOW_BOUND 0.34f
++static inline float optin_pmd_glow(uint32_t flags) {
++	if ((flags & OPTIN_PARAM_MOD_DISPLAY_ASSIGNING) == 0u) {
++		return 0.0f;
++	}
++	if ((flags & OPTIN_PARAM_MOD_DISPLAY_ASSIGNABLE) != 0u) {
++		return 1.0f;
++	}
++	return (flags & OPTIN_PARAM_MOD_DISPLAY_MAPPED) != 0u ? OPTIN_PMD_GLOW_BOUND : 0.0f;
++}
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* OPTIN_PARAM_MOD_DISPLAY_DRAW_H */
+diff --git a/libs/sst/sst-jucegui/include/guest/param_mod_display_guest.h b/libs/sst/sst-jucegui/include/guest/param_mod_display_guest.h
+new file mode 100644
+index 0000000..e8d43e0
+--- /dev/null
++++ b/libs/sst/sst-jucegui/include/guest/param_mod_display_guest.h
+@@ -0,0 +1,188 @@
++/*
++ * Copyright © 2026 Owlet Records
++ * SPDX-License-Identifier: MIT
++ *
++ * This file is part of the Feathers Device SDK, which is MIT-licensed (see LICENSE in the SDK's
++ * root) so that devices of any licence, open or closed, may build against it. Feathers itself,
++ * which vendors this SDK, is GPL-3.0-or-later.
++ */
++
++/*
++ * STABLE (v1). Level 1 is stable: the host will keep answering it through the 0.x line and one major version after. Records and the host table are
++ * size-prefixed and append-only: a field may be added at the end, never moved, resized or reinterpreted, and a reader takes no more than the writer wrote.
++ * A change of meaning is a new id, `.v2`, never an edit of this one. Levels 2 and 3 are alpha (see their headers).
++ *
++ * These headers are MIT-licensed. A plugin that talks to Feathers only through CLAP and these headers is covered by the additional permission in
++ * LICENSE-EXCEPTION.md at the root of the Feathers repository.
++ */
++
++/*
++ * PARAM MOD DISPLAY, THE PLUGIN'S SIDE: the calls a plugin makes to draw a host's modulation on its own widgets and to take part
++ * in the host's assign, in plain C with no dependency beyond the C standard library and its sibling `param_mod_display.h` (the
++ * extension's declaration). It draws nothing; `param_mod_display_draw.h` has optional colour and geometry helpers.
++ *
++ *   - FETCH the host's table, once, WHEN THE EDITOR IS MADE, ON THE MAIN THREAD (a format's extension query is a main-thread call;
++ *     the editor's own thread then uses the table): through CLAP from the `clap_host` the plugin was given
++ *     (`optin_param_mod_display_from_clap`, the one place this header knows a format).
++ *   - KNOW EACH WIDGET'S PARAMETER ID. Which parameter a widget draws is the plugin framework's to say (CLAP: the `clap_id` its
++ *     params extension declares, which a framework may derive, for instance by hashing a string id). It is the first cost an
++ *     author pays, before any line of this header is used.
++ *   - READ the records when the host's generation moved (`optin_pmd_generation`): all the editor's dials at once
++ *     (`optin_pmd_read_many`, one snapshot), or one (`optin_pmd_read`). An editor may cache by the generation everything but
++ *     the live values, which it reads each frame (`param_mod_display.h`, CACHING). Without the extension a read answers a quiet
++ *     record (nothing mapped, no reach, not assigning), so a widget draws as it always did.
++ *   - DRAWING FROM THE HOST'S BASE (`optin_pmd_draws_from_base`): say it once for each such parameter, when the editor is made.
++ *   - THE ASSIGN CLICK (`optin_pmd_assign_click`): call it on a press, before starting a value edit; true means the click is the
++ *     host's (a pick, or nothing on a bound parameter) and the widget starts no edit.
++ *
++ * Every call is as thread-safe as the extension's (see `param_mod_display.h`): any thread but the audio thread.
++ */
++
++#ifndef OPTIN_PARAM_MOD_DISPLAY_GUEST_H
++#define OPTIN_PARAM_MOD_DISPLAY_GUEST_H
++
++#include "guest/param_mod_display.h"
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* ---------------------------------------------------------------------------------------------------------------------- */
++/* FETCH                                                                                                                  */
++/* ---------------------------------------------------------------------------------------------------------------------- */
++
++/* CLAP's host struct, by its tag only, so this header needs nothing of CLAP's; it is the same type as `clap_host_t`. */
++struct clap_host;
++
++/* THE FIRST FIELDS OF CLAP'S `clap_host`, as its ABI fixes them for every CLAP 1.x (`clap/host.h`): version, data, four
++ * strings, then `get_extension`. Declared here so this header needs nothing of CLAP's; only `get_extension` is read. */
++typedef struct optin_pmd_clap_host_prefix_ {
++	uint32_t clap_version[3];
++	void* host_data;
++	const char* name;
++	const char* vendor;
++	const char* url;
++	const char* version;
++	const void* (*get_extension)(const struct clap_host* host, const char* extension_id);
++} optin_pmd_clap_host_prefix_;
++
++/* WHETHER A TABLE HOLDS WHAT EVERY HOST OF THIS DRAFT HAS, the calls through `assign_click` (a shorter or partial table is treated as
++ * none). WHAT CAME AFTER IS ASKED FOR ENTRY BY ENTRY by its own helper, so that a plugin built with a newer header keeps all an older
++ * host offers: never test a host's table against this header's whole struct. */
++static inline const optin_host_param_mod_display* optin_pmd_complete_(const optin_host_param_mod_display* ext) {
++	if (ext == NULL || ext->size < offsetof(optin_host_param_mod_display, assign_click) + sizeof(ext->assign_click) || ext->generation == NULL || ext->get == NULL
++	    || ext->get_many == NULL || ext->get_colors == NULL || ext->assign_click == NULL) {
++		return NULL;
++	}
++	return ext;
++}
++
++/* THE CLAP BINDING: THE HOST'S TABLE, or null when it has none. `host` is the plugin's `const clap_host_t*`. Main thread, as
++ * `get_extension` is: once, at the plugin's init or when its editor is made, and keep the pointer. */
++static inline const optin_host_param_mod_display* optin_param_mod_display_from_clap(const struct clap_host* host) {
++	if (host == NULL) {
++		return NULL;
++	}
++	const void* (*get)(const struct clap_host*, const char*) = NULL;
++	memcpy(&get, (const char*)host + offsetof(optin_pmd_clap_host_prefix_, get_extension), sizeof(get));
++	if (get == NULL) {
++		return NULL;
++	}
++	const optin_host_param_mod_display* ext = optin_pmd_complete_((const optin_host_param_mod_display*)get(host, OPTIN_EXT_PARAM_MOD_DISPLAY));
++	/* A host that knows the drafts before v1 knows the table under their ids: the same one, with fewer entries. */
++	if (ext == NULL) {
++		ext = optin_pmd_complete_((const optin_host_param_mod_display*)get(host, OPTIN_EXT_PARAM_MOD_DISPLAY_DRAFT5));
++	}
++	if (ext == NULL) {
++		ext = optin_pmd_complete_((const optin_host_param_mod_display*)get(host, OPTIN_EXT_PARAM_MOD_DISPLAY_BEFORE));
++	}
++	if (ext == NULL) {
++		ext = optin_pmd_complete_((const optin_host_param_mod_display*)get(host, OPTIN_EXT_PARAM_MOD_DISPLAY_BEFORE_THAT));
++	}
++	return ext;
++}
++
++/* ---------------------------------------------------------------------------------------------------------------------- */
++/* READ                                                                                                                   */
++/* ---------------------------------------------------------------------------------------------------------------------- */
++
++/* THE HOST'S GENERATION, or 0 without the extension (a host's is never 0, so a widget that redraws when it differs from the
++ * last one it drew at draws once and then rests). */
++static inline uint64_t optin_pmd_generation(const optin_host_param_mod_display* ext) {
++	return ext != NULL ? ext->generation(ext->ctx) : 0u;
++}
++
++/* PARAMETER `param_id` INTO `out`, which is always left whole: the host's record, or a quiet one (flags 0, reach 0, no control,
++ * no optional values) when there is no extension or the host has nothing to say. True only when the host answered. A quiet
++ * record draws nothing beyond what the widget draws today. */
++static inline bool optin_pmd_read(const optin_host_param_mod_display* ext, uint32_t param_id, optin_param_mod_display* out) {
++	memset(out, 0, sizeof(*out));
++	out->size = (uint32_t)sizeof(*out);
++	out->host_control = -1;
++	if (ext == NULL) {
++		return false;
++	}
++	if (!ext->get(ext->ctx, param_id, out)) {
++		memset(out, 0, sizeof(*out));
++		out->size = (uint32_t)sizeof(*out);
++		out->host_control = -1;
++		return false;
++	}
++	return true;
++}
++
++/* PARAMETERS `ids[0..n)` INTO `out[0..n)`, from one snapshot; every record is left whole (quiet when there is no extension or the
++ * host has nothing to say). True only when the host answered. */
++static inline bool optin_pmd_read_many(const optin_host_param_mod_display* ext, const uint32_t* ids, uint32_t n, optin_param_mod_display* out) {
++	for (uint32_t i = 0; i < n; ++i) {
++		memset(&out[i], 0, sizeof(out[i]));
++		out[i].size = (uint32_t)sizeof(out[i]);
++		out[i].host_control = -1;
++	}
++	if (ext == NULL || n == 0) {
++		return false;
++	}
++	if (!ext->get_many(ext->ctx, ids, n, out)) {
++		for (uint32_t i = 0; i < n; ++i) {
++			memset(&out[i], 0, sizeof(out[i]));
++			out[i].size = (uint32_t)sizeof(out[i]);
++			out[i].host_control = -1;
++		}
++		return false;
++	}
++	return true;
++}
++
++/* A PRESS ON PARAMETER `param_id`: true when the host took it as the user's pick (start no edit), false otherwise (handle the
++ * press as always). Always false without the extension. */
++static inline bool optin_pmd_assign_click(const optin_host_param_mod_display* ext, uint32_t param_id) {
++	return ext != NULL && ext->assign_click(ext->ctx, param_id);
++}
++
++/* THIS EDITOR DRAWS PARAMETER `param_id`'s CONTROL FROM THE RECORD'S BASE (see `draws_from_base`): once per such parameter. False with a host that has
++ * no such entry. */
++static inline bool optin_pmd_draws_from_base(const optin_host_param_mod_display* ext, uint32_t param_id) {
++	if (ext == NULL || ext->size < offsetof(optin_host_param_mod_display, draws_from_base) + sizeof(ext->draws_from_base) || ext->draws_from_base == NULL) {
++		return false;
++	}
++	ext->draws_from_base(ext->ctx, param_id);
++	return true;
++}
++
++/* A DRAG ON PARAMETER `param_id` (see `assign_drag`): true when the host takes it. False without the extension, and with a host
++ * that has no such entry (then send the press to `optin_pmd_assign_click`). */
++static inline bool optin_pmd_assign_drag(const optin_host_param_mod_display* ext, uint32_t param_id, uint32_t phase, double travel) {
++	return ext != NULL && ext->size >= offsetof(optin_host_param_mod_display, assign_drag) + sizeof(ext->assign_drag) && ext->assign_drag != NULL
++	       && ext->assign_drag(ext->ctx, param_id, phase, travel);
++}
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* OPTIN_PARAM_MOD_DISPLAY_GUEST_H */

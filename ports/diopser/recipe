@@ -1,0 +1,6 @@
+published=yes
+package=diopser
+upstream_name="Diopser"
+build_name="Diopser-feathers"
+upstream_clap_id=nl.robbertvanderhelm.diopser
+lib=libdiopser.so

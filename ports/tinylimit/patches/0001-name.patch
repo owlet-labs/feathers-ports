@@ -1,0 +1,13 @@
+diff --git a/tinylimit/src/lib.rs b/tinylimit/src/lib.rs
+index d7549c4..3cdb336 100644
+--- a/tinylimit/src/lib.rs
++++ b/tinylimit/src/lib.rs
+@@ -255,7 +255,7 @@ impl TinylimitParams {
+ // ── Plugin impl ────────────────────────────────────────────────────────────────
+ 
+ impl Plugin for Tinylimit {
+-    const NAME: &'static str = "Tinylimit";
++    const NAME: &'static str = "Tinylimit-feathers";
+     const VENDOR: &'static str = "mpd";
+     const URL: &'static str = "";
+     const EMAIL: &'static str = "";

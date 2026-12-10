@@ -1,0 +1,13 @@
+diff --git a/wavetable-filter/src/lib.rs b/wavetable-filter/src/lib.rs
+index 0593d09..6fd5911 100644
+--- a/wavetable-filter/src/lib.rs
++++ b/wavetable-filter/src/lib.rs
+@@ -688,7 +688,7 @@ impl WavetableFilterParams {
+ }
+ 
+ impl Plugin for WavetableFilter {
+-    const NAME: &'static str = "Wavetable Filter";
++    const NAME: &'static str = "Wavetable-Filter-feathers";
+     const VENDOR: &'static str = "Michael Dungan";
+     const URL: &'static str = "https://github.com/xxx/wavetable-filter";
+     const EMAIL: &'static str = "no-reply@example.com";

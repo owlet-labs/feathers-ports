@@ -1,0 +1,6 @@
+package=crossover
+upstream_name="Crossover"
+build_name="Crossover-feathers"
+upstream_clap_id=nl.robbertvanderhelm.crossover
+lib=libcrossover.so
+notice_note="NOTE: this plugin has no editor, so this build carries no opt-in (level 1) change: only the name, and the host-extension API patch, which it does not use."

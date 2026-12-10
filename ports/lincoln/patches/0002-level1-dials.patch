@@ -1,0 +1,90 @@
+diff --git a/lincoln/src/editor.rs b/lincoln/src/editor.rs
+index dc3f4f1..7c631e5 100644
+--- a/lincoln/src/editor.rs
++++ b/lincoln/src/editor.rs
+@@ -163,11 +163,13 @@ struct Panel {
+     edit: widgets::TextEditState<Dial>,
+     display_gain: [f32; 3],
+     band_map: BandMapActivity,
++    host_mod: widgets::HostModulation,
+ }
+ 
+ impl Panel {
+     fn new() -> Self {
+         Self {
++            host_mod: widgets::HostModulation::default(),
+             text: widgets::TextRenderer::new(widgets::DEFAULT_FONT),
+             drag: widgets::DragState::new(),
+             edit: widgets::TextEditState::new(),
+@@ -260,7 +262,7 @@ impl Frame<'_> {
+         // unmodulated parameter value does not describe; they keep no arc.
+         let (value, modulated) = match dial {
+             Dial::SplitLow | Dial::SplitHigh => (displayed, None),
+-            _ => (dial.base_normalized(self.params), Some(displayed)),
++            _ => (self.panel.host_mod.base(param), Some(displayed)),
+         };
+         let [x, y, r, _] = self.layout.rect([cx, cy, radius, 0.0]);
+         widgets::draw_dial_scaled_ex(
+@@ -278,6 +280,11 @@ impl Frame<'_> {
+             color(TEXT),
+             self.layout.scale,
+         );
++        if modulated.is_some() {
++            self.panel
++                .host_mod
++                .draw_overlay(self.pixmap, (x, y, r, self.layout.scale), param);
++        }
+         self.hit(
+             [
+                 cx - radius - 12.0,
+@@ -439,7 +446,9 @@ impl LincolnWindow {
+         match action {
+             Some(action @ Action::Dial(dial)) => {
+                 let param = dial.param(&self.params);
+-                if self.panel.drag.check_double_click(&action) {
++                if self.panel.host_mod.press(param, &self.panel.drag) {
++                    // The host took the press: its pick, or a drag for the amount.
++                } else if self.panel.drag.check_double_click(&action) {
+                     setter.begin_set_parameter(param);
+                     setter.set_parameter(param, param.default_plain_value());
+                     setter.end_set_parameter(param);
+@@ -518,6 +527,13 @@ impl baseview::WindowHandler for LincolnWindow {
+                 self.panel
+                     .drag
+                     .set_mouse(position.x as f32, position.y as f32);
++                if self
++                    .panel
++                    .host_mod
++                    .moved_physical(&self.panel.drag, 210.0 * self.layout.scale)
++                {
++                    return EventStatus::Captured;
++                }
+                 if let Some(Action::Dial(dial)) = self.panel.drag.active_action().copied() {
+                     let current = dial.base_normalized(&self.params);
+                     if let Some(target) = self.panel.drag.update_drag_with_sensitivity(
+@@ -540,7 +556,12 @@ impl baseview::WindowHandler for LincolnWindow {
+             Event::Mouse(MouseEvent::ButtonReleased {
+                 button: MouseButton::Left,
+                 ..
+-            }) => self.finish_drag(),
++            }) => {
++                if self.panel.host_mod.released() {
++                    return EventStatus::Captured;
++                }
++                self.finish_drag();
++            }
+             Event::Keyboard(event) if self.panel.edit.is_active() => {
+                 if event.state == KeyState::Down {
+                     match event.key {
+@@ -607,7 +628,10 @@ impl Editor for LincolnEditor {
+                 let state = params.editor_state.clone();
+                 let api = context.plugin_api();
+                 let inner = LincolnWindow {
+-                    panel: Panel::new(),
++                    panel: Panel {
++                        host_mod: widgets::HostModulation::new(&context),
++                        ..Panel::new()
++                    },
+                     layout: Layout::new(width, height, width as f32 / WIDTH as f32),
+                     surface: widgets::SoftbufferSurface::new(window, width, height),
+                     params,

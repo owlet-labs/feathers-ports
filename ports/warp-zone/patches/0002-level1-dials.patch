@@ -1,0 +1,149 @@
+diff --git a/warp-zone/src/editor.rs b/warp-zone/src/editor.rs
+index 642ed88..2104874 100644
+--- a/warp-zone/src/editor.rs
++++ b/warp-zone/src/editor.rs
+@@ -97,6 +97,7 @@ fn magnitude_to_lut_index(mag: f32) -> usize {
+ 
+ struct WarpZoneWindow {
+     gui_context: Arc<dyn GuiContext>,
++    host_mod: widgets::HostModulation,
+     surface: widgets::SoftbufferSurface,
+     physical_width: u32,
+     physical_height: u32,
+@@ -129,6 +130,7 @@ impl WarpZoneWindow {
+         let text_renderer = widgets::TextRenderer::new(font_data);
+ 
+         Self {
++            host_mod: widgets::HostModulation::new(&gui_context),
+             gui_context,
+             surface,
+             physical_width: pw,
+@@ -222,21 +224,21 @@ impl WarpZoneWindow {
+             (
+                 ParamId::Shift,
+                 "Shift",
+-                self.params.shift.unmodulated_normalized_value(),
++                self.host_mod.base(&self.params.shift),
+                 self.params.shift.modulated_normalized_value(),
+                 self.format_value(ParamId::Shift),
+             ),
+             (
+                 ParamId::Stretch,
+                 "Stretch",
+-                self.params.stretch.unmodulated_normalized_value(),
++                self.host_mod.base(&self.params.stretch),
+                 self.params.stretch.modulated_normalized_value(),
+                 self.format_value(ParamId::Stretch),
+             ),
+             (
+                 ParamId::Feedback,
+                 "Feedback",
+-                self.params.feedback.unmodulated_normalized_value(),
++                self.host_mod.base(&self.params.feedback),
+                 self.params.feedback.modulated_normalized_value(),
+                 self.format_value(ParamId::Feedback),
+             ),
+@@ -244,7 +246,7 @@ impl WarpZoneWindow {
+         let mix_dial = (
+             ParamId::Mix,
+             "Mix",
+-            self.params.mix.unmodulated_normalized_value(),
++            self.host_mod.base(&self.params.mix),
+             self.params.mix.modulated_normalized_value(),
+             self.format_value(ParamId::Mix),
+         );
+@@ -252,19 +254,25 @@ impl WarpZoneWindow {
+             (
+                 ParamId::LowFreq,
+                 "Low",
+-                self.params.low_freq.unmodulated_normalized_value(),
++                self.host_mod.base(&self.params.low_freq),
+                 self.params.low_freq.modulated_normalized_value(),
+                 self.format_value(ParamId::LowFreq),
+             ),
+             (
+                 ParamId::HighFreq,
+                 "High",
+-                self.params.high_freq.unmodulated_normalized_value(),
++                self.host_mod.base(&self.params.high_freq),
+                 self.params.high_freq.modulated_normalized_value(),
+                 self.format_value(ParamId::HighFreq),
+             ),
+         ];
+         let freeze_on = self.params.freeze.value();
++        // What the host's modulation adds to each dial.
++        let hosts_timbre = [ParamId::Shift, ParamId::Stretch, ParamId::Feedback]
++            .map(|id| self.host_mod.dial(self.float_param(id)));
++        let host_mix = self.host_mod.dial(self.float_param(ParamId::Mix));
++        let hosts_row2 = [ParamId::LowFreq, ParamId::HighFreq]
++            .map(|id| self.host_mod.dial(self.float_param(id)));
+ 
+         let tr = &mut self.text_renderer;
+ 
+@@ -326,6 +334,11 @@ impl WarpZoneWindow {
+                 caret,
+                 tiny_skia::Color::from_rgba8(255, 160, 50, 255),
+             );
++            hosts_timbre[i].draw(
++                &mut self.surface.pixmap,
++                (cx, dial_cy, dial_radius, s),
++                *normalized,
++            );
+             self.drag.push_region(
+                 dial_area_start + timbre_spacing * i as f32,
+                 y,
+@@ -358,6 +371,11 @@ impl WarpZoneWindow {
+                 caret,
+                 tiny_skia::Color::from_rgba8(255, 160, 50, 255),
+             );
++            host_mix.draw(
++                &mut self.surface.pixmap,
++                (mix_cx, dial_cy, dial_radius, s),
++                normalized,
++            );
+             let mix_hit_w = (w - dial_area_start - timbre_area_w) * 0.8;
+             self.drag.push_region(
+                 mix_cx - mix_hit_w * 0.5,
+@@ -399,6 +417,11 @@ impl WarpZoneWindow {
+                 caret,
+                 tiny_skia::Color::from_rgba8(255, 160, 50, 255),
+             );
++            hosts_row2[i].draw(
++                &mut self.surface.pixmap,
++                (cx, row2_cy, row2_radius, s),
++                *normalized,
++            );
+             self.drag.push_region(
+                 dial_area_start + row2_spacing * i as f32,
+                 y,
+@@ -553,6 +576,9 @@ impl baseview::WindowHandler for WarpZoneWindow {
+                 modifiers,
+             }) => {
+                 self.drag.set_mouse(position.x as f32, position.y as f32);
++                if self.host_mod.moved(&self.drag) {
++                    return baseview::EventStatus::Captured;
++                }
+                 if let Some(HitAction::Dial(param_id)) = self.drag.active_action().copied() {
+                     let shift = modifiers.contains(keyboard_types::Modifiers::SHIFT);
+                     let current = self.float_param(param_id).unmodulated_normalized_value();
+@@ -581,7 +607,9 @@ impl baseview::WindowHandler for WarpZoneWindow {
+ 
+                     match region.action {
+                         HitAction::Dial(param_id) => {
+-                            if is_double {
++                            if self.host_mod.press(self.float_param(param_id), &self.drag) {
++                                // The host took the press: its pick, or a drag for the amount.
++                            } else if is_double {
+                                 self.reset_param_to_default(&setter, param_id);
+                             } else {
+                                 let norm =
+@@ -601,6 +629,9 @@ impl baseview::WindowHandler for WarpZoneWindow {
+                 button: baseview::MouseButton::Left,
+                 ..
+             }) => {
++                if self.host_mod.released() {
++                    return baseview::EventStatus::Captured;
++                }
+                 if let Some(HitAction::Dial(id)) = self.drag.end_drag() {
+                     let setter = ParamSetter::new(self.gui_context.as_ref());
+                     self.end_set_param(&setter, id);

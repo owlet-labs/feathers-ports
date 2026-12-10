@@ -1,0 +1,93 @@
+diff --git a/gated/src/editor.rs b/gated/src/editor.rs
+index db48d1e..b53d299 100644
+--- a/gated/src/editor.rs
++++ b/gated/src/editor.rs
+@@ -169,6 +169,7 @@ struct Panel {
+     layout: Layout,
+     size: (f32, f32),
+     window_info: baseview::WindowInfo,
++    host_mod: widgets::HostModulation,
+ }
+ 
+ impl Panel {
+@@ -202,6 +203,7 @@ impl Panel {
+                 baseview::Size::new(width as f64, height as f64),
+                 1.0,
+             ),
++            host_mod: widgets::HostModulation::default(),
+         }
+     }
+ 
+@@ -528,7 +530,7 @@ impl Panel {
+         ];
+         for (dial, label, x, y, radius) in dials {
+             let p = param(&self.params, dial);
+-            let normalized = p.unmodulated_normalized_value();
++            let normalized = self.host_mod.base(p);
+             let modulated = p.modulated_normalized_value();
+             let value = p.normalized_value_to_string(modulated, true);
+             let editing = self
+@@ -551,6 +553,8 @@ impl Panel {
+                 self.text_edit.caret_visible(),
+                 accent(),
+             );
++            self.host_mod
++                .draw_overlay(image, (cx, cy, r, self.layout.scale), p);
+             let (rx, ry, rw, rh) = self.layout.rect(
+                 x - radius - 10.0,
+                 y - radius - 20.0,
+@@ -731,6 +735,9 @@ impl Panel {
+             Action::Length(slot) => self.begin_length_drag(slot, shift),
+             Action::Dial(dial) => {
+                 let p = param(&self.params, dial);
++                if self.host_mod.press(p, &self.drag) {
++                    return; // the host took the press: its pick, or a drag for the amount
++                }
+                 setter.begin_set_parameter(p);
+                 if double_click {
+                     setter.set_parameter_normalized(p, p.default_normalized_value());
+@@ -834,6 +841,9 @@ impl Panel {
+                 modifiers,
+             }) => {
+                 self.move_pointer(*position);
++                if self.host_mod.moved(&self.drag) {
++                    return baseview::EventStatus::Captured;
++                }
+                 let (x, y) = self.drag.mouse_pos();
+                 if self.dropdown.is_open() {
+                     self.dropdown.on_mouse_move(x, y, &RESOLUTIONS, self.size);
+@@ -941,7 +951,12 @@ impl Panel {
+             Event::Mouse(MouseEvent::ButtonReleased {
+                 button: MouseButton::Left,
+                 ..
+-            }) => self.end_gesture(context, true),
++            }) => {
++                if self.host_mod.released() {
++                    return baseview::EventStatus::Captured;
++                }
++                self.end_gesture(context, true)
++            }
+             Event::Mouse(MouseEvent::WheelScrolled { delta, .. }) if self.dropdown.is_open() => {
+                 let y = match delta {
+                     baseview::ScrollDelta::Lines { y, .. } => *y,
+@@ -1139,11 +1154,15 @@ impl Editor for GatedEditor {
+                 scale: WindowScalePolicy::ScaleFactor(1.0),
+                 gl_config: None,
+             },
+-            move |window| GatedWindow {
+-                context,
+-                surface: widgets::SoftbufferSurface::new(window, width, height),
+-                panel: Panel::new(params, telemetry),
+-                pending_resize,
++            move |window| {
++                let mut panel = Panel::new(params, telemetry);
++                panel.host_mod = widgets::HostModulation::new(&context);
++                GatedWindow {
++                    context,
++                    surface: widgets::SoftbufferSurface::new(window, width, height),
++                    panel,
++                    pending_resize,
++                }
+             },
+         );
+         self.params.editor_state.set_open(true);

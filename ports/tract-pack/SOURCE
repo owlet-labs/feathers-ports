@@ -1,0 +1,5 @@
+# the pinned upstream sources of the pack series: url sha256 commit [subdir cachename]
+# the pack at its master of 2026-11-28 (the commit the patches apply to)
+https://github.com/xxx/tract-plugin-pack/archive/fa2f0900ac09fc1764fd1951673587ae9b980ff9.tar.gz a884acd9dd21acc2f17f3c2ec7cb18ebf64fb2930657fe8136ac7dbad96558df fa2f0900ac09fc1764fd1951673587ae9b980ff9 . tpp-fa2f0900ac09fc1764fd1951673587ae9b980ff9.tar.gz
+# the author's nih-plug fork, at the revision the pack's Cargo.lock pins; the series patches its host-extension API and points the workspace at it (nih-plug/)
+https://github.com/xxx/nih-plug/archive/6d31da0207a4ab537779f29db69fee66c5519ffc.tar.gz b80e4fcfced3812abc9a27d2ad85f23c7792655b0c79c51dbb297233d8ff3edd 6d31da0207a4ab537779f29db69fee66c5519ffc nih-plug fork-6d31da0207a4ab537779f29db69fee66c5519ffc.tar.gz

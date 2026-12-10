@@ -1,0 +1,13 @@
+diff --git a/lincoln/src/lib.rs b/lincoln/src/lib.rs
+index 7bc6bbb..591d683 100644
+--- a/lincoln/src/lib.rs
++++ b/lincoln/src/lib.rs
+@@ -300,7 +300,7 @@ impl Default for Lincoln {
+ }
+ 
+ impl Plugin for Lincoln {
+-    const NAME: &'static str = "Lincoln";
++    const NAME: &'static str = "Lincoln-feathers";
+     const VENDOR: &'static str = "mpd";
+     const URL: &'static str = "";
+     const EMAIL: &'static str = "";

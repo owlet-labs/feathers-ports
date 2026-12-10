@@ -1,0 +1,13 @@
+published=no
+kind=cmake
+package=six-sines
+source_dir=six-sines
+upstream_name="Six Sines"
+build_name="Six-Sines-feathers"
+upstream_clap_id="org.baconpaul.six-sines org.baconpaul.six-sines.seven-outs"
+cmake_target=six-sines_clap
+artefact=six-sines_assets/Six-Sines-feathers.clap
+# BUILD_VERSION, which the project's version script reads when it finds no git (the five lines of an upstream release build of this tag)
+build_version="SST_VERSION_INFO 18ecb36 v1.2.1 HEAD v1.2.1"
+licence="AGPL-3.0-or-later"
+notice_origin="Six Sines by Paul Walker (baconpaul): source MIT, built with JUCE 8 under AGPL-3.0, so the combined binary is AGPL-3.0-or-later"

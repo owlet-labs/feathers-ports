@@ -1,0 +1,13 @@
+diff --git a/satch/src/lib.rs b/satch/src/lib.rs
+index a7b9719..da9b4c7 100644
+--- a/satch/src/lib.rs
++++ b/satch/src/lib.rs
+@@ -182,7 +182,7 @@ impl Satch {
+ // ── Plugin impl ────────────────────────────────────────────────────────────────
+ 
+ impl Plugin for Satch {
+-    const NAME: &'static str = "Satch";
++    const NAME: &'static str = "Satch-feathers";
+     const VENDOR: &'static str = "mpd";
+     const URL: &'static str = "";
+     const EMAIL: &'static str = "";

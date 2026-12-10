@@ -1,0 +1,10 @@
+published=yes
+package=gated
+source_dir=tract-pack
+toolchain=stable
+target_group=tract-pack
+upstream_name="Gated"
+build_name="Gated-feathers"
+upstream_clap_id=com.mpd.gated
+lib=libgated.so
+notice_origin="a plugin of the tract-plugin-pack project by Michael Dungan (GPL-3.0-or-later; the nih-plug fork it builds on is ISC)"

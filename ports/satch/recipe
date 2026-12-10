@@ -1,0 +1,10 @@
+published=yes
+package=satch
+source_dir=tract-pack
+toolchain=stable
+target_group=tract-pack
+upstream_name="Satch"
+build_name="Satch-feathers"
+upstream_clap_id=com.mpd.satch
+lib=libsatch.so
+notice_origin="a plugin of the tract-plugin-pack project by Michael Dungan (GPL-3.0-or-later; the nih-plug fork it builds on is ISC)"

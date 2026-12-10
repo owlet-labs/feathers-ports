@@ -1,0 +1,13 @@
+diff --git a/six-pack/src/lib.rs b/six-pack/src/lib.rs
+index 0f4b390..3b71bb9 100644
+--- a/six-pack/src/lib.rs
++++ b/six-pack/src/lib.rs
+@@ -419,7 +419,7 @@ impl SixPack {
+ }
+ 
+ impl Plugin for SixPack {
+-    const NAME: &'static str = "Six Pack";
++    const NAME: &'static str = "Six-Pack-feathers";
+     const VENDOR: &'static str = "mpd";
+     const URL: &'static str = "";
+     const EMAIL: &'static str = "";

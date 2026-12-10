@@ -1,0 +1,517 @@
+diff --git a/tiny-skia-widgets/src/host_modulation.rs b/tiny-skia-widgets/src/host_modulation.rs
+new file mode 100644
+index 0000000..ab9c356
+--- /dev/null
++++ b/tiny-skia-widgets/src/host_modulation.rs
+@@ -0,0 +1,261 @@
++//! A host's modulation display on an editor's dials: how far the host's modulation can move a
++//! parameter, the pick while the host is assigning, and the user's drag for the amount. Without a
++//! host that offers the extension (or on a plugin API that has none) every call here does nothing.
++//!
++//! The extension itself is the `optin-guest` crate's; this is the editor's side of it: finding the
++//! host's table through the `GuiContext`, mapping a parameter to the id the host knows it by, and
++//! the press/move/release of a drag.
++
++use std::cell::{Cell, RefCell};
++use std::sync::Arc;
++
++use nih_plug::prelude::{GuiContext, Param};
++use optin_guest::{DragPhase, HostColors, HostDisplay, ParamDisplay, Rgb, VALUE_HAS_BASE};
++use tiny_skia::{Color, Pixmap};
++
++use crate::drag::DragState;
++
++/// The host's colours as the dial draws them.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct ModColors {
++    pub mapped: Color,
++    pub modulated: Color,
++    pub armed: Color,
++}
++
++impl ModColors {
++    fn from_host(c: HostColors) -> Self {
++        let rgb = |Rgb(r, g, b): Rgb| Color::from_rgba8(r, g, b, 255);
++        Self {
++            mapped: rgb(c.mapped),
++            modulated: rgb(c.modulated),
++            armed: rgb(c.armed),
++        }
++    }
++}
++
++impl Default for ModColors {
++    fn default() -> Self {
++        Self::from_host(HostColors::default())
++    }
++}
++
++/// What a dial draws of the host's modulation: the record and the colours.
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
++pub struct DialHost {
++    pub display: ParamDisplay,
++    pub colors: ModColors,
++}
++
++impl DialHost {
++    /// Draw this over a dial drawn at `cx`, `cy`, `radius`, `scale` with the unmodulated value
++    /// `normalized`. A quiet one draws nothing.
++    pub fn draw(
++        &self,
++        pixmap: &mut Pixmap,
++        (cx, cy, radius, scale): (f32, f32, f32, f32),
++        normalized: f32,
++    ) {
++        crate::param_dial::draw_dial_host_overlay(pixmap, cx, cy, radius, scale, normalized, self);
++    }
++}
++
++/// The normalised value a dial's fill stands at under `record`: the host's base when it publishes one, else the parameter's own unmodulated value.
++fn base_of<P: Param>(param: &P, record: &ParamDisplay) -> f32 {
++    if record.value_flags & VALUE_HAS_BASE == 0 {
++        return param.unmodulated_normalized_value();
++    }
++    // SAFETY: the pointer is `param`'s own, valid for this call.
++    unsafe { param.as_ptr().preview_normalized(record.base as f32) }
++}
++
++/// An editor's handle on the extension. Build it in `Editor::spawn()`, keep it in the window.
++pub struct HostModulation {
++    display: Option<HostDisplay>,
++    context: Option<Arc<dyn GuiContext>>,
++    /// The host's colours, cached by the generation they were read at (they change only with it).
++    colors: Cell<(u64, ModColors)>,
++    /// The parameter id and starting y of a drag the host took.
++    drag: Cell<Option<(u32, f32)>>,
++    /// How far that drag has come, as a share of the parameter's range (what `End` reports).
++    travel: Cell<f64>,
++    /// The parameters this editor has said it draws from the record's base (once each).
++    from_base: RefCell<Vec<u32>>,
++    /// The pointer travel, in the editor's own pixels at scale 1, that is the dial's whole range.
++    pixels_per_range: f32,
++}
++
++impl Default for HostModulation {
++    /// A handle on no host: every call does nothing (for an editor built before its context exists).
++    fn default() -> Self {
++        Self {
++            display: None,
++            context: None,
++            colors: Cell::new((0, ModColors::default())),
++            drag: Cell::new(None),
++            travel: Cell::new(0.0),
++            from_base: RefCell::new(Vec::new()),
++            pixels_per_range: 600.0,
++        }
++    }
++}
++
++impl HostModulation {
++    pub fn new(context: &Arc<dyn GuiContext>) -> Self {
++        // SAFETY: the host keeps what `host_extension` returns valid for the plugin's life.
++        let display = unsafe {
++            HostDisplay::find(|id| {
++                context
++                    .host_extension(id)
++                    .map_or(std::ptr::null(), |e| e.extension)
++            })
++        };
++        Self {
++            display,
++            context: Some(Arc::clone(context)),
++            colors: Cell::new((0, ModColors::default())),
++            drag: Cell::new(None),
++            travel: Cell::new(0.0),
++            from_base: RefCell::new(Vec::new()),
++            pixels_per_range: 600.0,
++        }
++    }
++
++    /// The pointer travel that is the dial's whole range in this editor's own drags (600 by default),
++    /// so a drag for the host's amount moves as far as one for the value.
++    pub fn pixels_per_range(mut self, pixels: f32) -> Self {
++        self.pixels_per_range = pixels;
++        self
++    }
++
++    fn id<P: Param>(&self, param: &P) -> Option<(HostDisplay, u32)> {
++        Some((
++            self.display?,
++            self.context.as_ref()?.param_host_id(param.as_ptr())?,
++        ))
++    }
++
++    /// What `param`'s dial draws of the host's modulation (quiet without the extension).
++    pub fn dial<P: Param>(&self, param: &P) -> DialHost {
++        let Some((host, id)) = self.id(param) else {
++            return DialHost::default();
++        };
++        self.tell_draws_from_base(host, id);
++        let generation = host.generation();
++        if self.colors.get().0 != generation {
++            self.colors
++                .set((generation, ModColors::from_host(host.colors().0)));
++        }
++        DialHost {
++            display: host.read(id),
++            colors: self.colors.get().1,
++        }
++    }
++
++    /// Say to the host, once per parameter, that this editor draws the dial from the record's base.
++    fn tell_draws_from_base(&self, host: HostDisplay, id: u32) {
++        let mut told = self.from_base.borrow_mut();
++        if !told.contains(&id) {
++            told.push(id);
++            host.draws_from_base(id);
++        }
++    }
++
++    /// Where the dial's fill stands, normalised: the parameter's own unmodulated value, or, when the host modulates the parameter through
++    /// its value and publishes the user's base for it (the value road), that base, so the fill does not follow the host's modulation.
++    pub fn base<P: Param>(&self, param: &P) -> f32 {
++        let own = param.unmodulated_normalized_value();
++        let Some((host, id)) = self.id(param) else {
++            return own;
++        };
++        self.tell_draws_from_base(host, id);
++        base_of(param, &host.read(id))
++    }
++
++    /// Draw the host's modulation over `param`'s dial, drawn at `cx`, `cy`, `radius`, `scale`.
++    pub fn draw_overlay<P: Param>(
++        &self,
++        pixmap: &mut Pixmap,
++        geometry: (f32, f32, f32, f32),
++        param: &P,
++    ) {
++        if self.display.is_some() {
++            self.dial(param).draw(pixmap, geometry, self.base(param));
++        }
++    }
++
++    /// A press on `param`'s dial: `true` when the host took it (its pick, or the start of the
++    /// drag that sets the amount), so the editor starts no edit. The mouse position is `drag`'s.
++    pub fn press<P: Param, A: Clone + PartialEq>(&self, param: &P, drag: &DragState<A>) -> bool {
++        let Some((host, id)) = self.id(param) else {
++            return false;
++        };
++        if host.assign_drag(id, DragPhase::Begin, 0.0) {
++            self.drag.set(Some((id, drag.mouse_pos().1)));
++            self.travel.set(0.0);
++            return true;
++        }
++        host.assign_click(id)
++    }
++
++    /// The pointer moved: `true` while a drag the host took is going on, to be left alone.
++    pub fn moved<A: Clone + PartialEq>(&self, drag: &DragState<A>) -> bool {
++        self.moved_physical(drag, self.pixels_per_range * drag.input_scale())
++    }
++
++    /// `moved` for an editor whose own drag distance, in physical pixels for the full range, is not a fixed number of logical ones (it follows the
++    /// editor's own scale, which need not be the pointer's input scale): the same distance for the full range as a value drag on the dial.
++    pub fn moved_physical<A: Clone + PartialEq>(
++        &self,
++        drag: &DragState<A>,
++        pixels_per_range: f32,
++    ) -> bool {
++        let (Some(host), Some((id, start_y))) = (self.display, self.drag.get()) else {
++            return false;
++        };
++        let travel = (start_y - drag.mouse_pos().1) / pixels_per_range;
++        self.travel.set(f64::from(travel));
++        host.assign_drag(id, DragPhase::Move, f64::from(travel));
++        true
++    }
++
++    /// The button went up: `true` when it ended a drag the host took.
++    pub fn released(&self) -> bool {
++        let (Some(host), Some((id, _))) = (self.display, self.drag.take()) else {
++            return false;
++        };
++        host.assign_drag(id, DragPhase::End, self.travel.get());
++        true
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use nih_plug::prelude::{FloatParam, FloatRange};
++
++    fn param(value: f32) -> FloatParam {
++        FloatParam::new(
++            "p",
++            value,
++            FloatRange::Linear {
++                min: 0.0,
++                max: 10.0,
++            },
++        )
++    }
++
++    #[test]
++    fn a_dial_stands_at_the_hosts_base_when_it_publishes_one_and_at_its_own_value_otherwise() {
++        // The host modulates through the value: the parameter reads 8, the user's base is 2.
++        let modulated = param(8.0);
++        let with_base = ParamDisplay {
++            value_flags: VALUE_HAS_BASE,
++            base: 2.0,
++            ..Default::default()
++        };
++        assert!((base_of(&modulated, &with_base) - 0.2).abs() < 1e-6);
++        // No base published (the host modulates through param_mod, or not at all): the parameter's own value.
++        assert!((base_of(&modulated, &ParamDisplay::default()) - 0.8).abs() < 1e-6);
++    }
++}
+diff --git a/tiny-skia-widgets/src/lib.rs b/tiny-skia-widgets/src/lib.rs
+index 8a4bf18..7476bf8 100644
+--- a/tiny-skia-widgets/src/lib.rs
++++ b/tiny-skia-widgets/src/lib.rs
+@@ -11,6 +11,7 @@ pub mod dropdown;
+ pub mod editor_base;
+ pub mod editor_window;
+ pub mod grid_selector;
++pub mod host_modulation;
+ pub mod mseg;
+ pub mod param_dial;
+ pub mod primitives;
+@@ -27,6 +28,7 @@ pub use dropdown::*;
+ pub use editor_base::*;
+ pub use editor_window::*;
+ pub use grid_selector::*;
++pub use host_modulation::*;
+ pub use mseg::*;
+ pub use param_dial::*;
+ pub use primitives::*;
+diff --git a/tiny-skia-widgets/src/param_dial.rs b/tiny-skia-widgets/src/param_dial.rs
+index 6bf82ad..c894cbb 100644
+--- a/tiny-skia-widgets/src/param_dial.rs
++++ b/tiny-skia-widgets/src/param_dial.rs
+@@ -435,6 +435,69 @@ fn draw_dial_inner(
+     }
+ }
+ 
++// ---------------------------------------------------------------------------
++// Host modulation overlay
++// ---------------------------------------------------------------------------
++
++/// Peak opacity of the assign glow (reached where a click would bind).
++const HOST_GLOW_ALPHA: f32 = 0.6;
++
++/// Radius and stroke width of the host ring: just outside the dial's track, clear of the live
++/// modulation arc, which is drawn on the track itself.
++fn host_ring(radius: f32, scale: f32) -> (f32, f32) {
++    let stroke_width = (radius * 0.1).max(2.0 * scale);
++    (radius + stroke_width * 1.6, stroke_width * 0.6)
++}
++
++/// Draw a host's modulation over a dial already drawn with the same `cx`, `cy`, `radius` and
++/// `scale`: while the host is assigning, a glow along the dial's sweep (full where a click would
++/// bind); and the reach of the host's modulation around the unmodulated `normalized` value as a
++/// ring segment outside the track. A quiet `host` (no extension, nothing mapped) draws nothing.
++#[allow(clippy::too_many_arguments)]
++pub fn draw_dial_host_overlay(
++    pixmap: &mut Pixmap,
++    cx: f32,
++    cy: f32,
++    radius: f32,
++    scale: f32,
++    normalized: f32,
++    host: &crate::host_modulation::DialHost,
++) {
++    let (ring_radius, ring_width) = host_ring(radius, scale);
++    let glow = host.display.glow();
++    if glow > 0.0 {
++        let c = host.colors.armed;
++        let mut paint = Paint::default();
++        paint.set_color(
++            tiny_skia::Color::from_rgba(c.red(), c.green(), c.blue(), HOST_GLOW_ALPHA * glow)
++                .unwrap_or(c),
++        );
++        paint.anti_alias = true;
++        let stroke = Stroke {
++            width: ring_width * 3.0,
++            line_cap: LineCap::Butt,
++            ..Default::default()
++        };
++        if let Some(sweep) = build_arc_path(cx, cy, ring_radius, START_ANGLE, END_ANGLE) {
++            pixmap.stroke_path(&sweep, &paint, &stroke, Transform::identity(), None);
++        }
++    }
++    if let Some((lo, hi)) = host.display.reach_span(normalized.clamp(0.0, 1.0))
++        && let Some(path) =
++            build_arc_path(cx, cy, ring_radius, value_to_angle(lo), value_to_angle(hi))
++    {
++        let mut paint = Paint::default();
++        paint.set_color(host.colors.modulated);
++        paint.anti_alias = true;
++        let stroke = Stroke {
++            width: ring_width,
++            line_cap: LineCap::Butt,
++            ..Default::default()
++        };
++        pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
++    }
++}
++
+ // ---------------------------------------------------------------------------
+ // Internal helpers
+ // ---------------------------------------------------------------------------
+@@ -994,4 +1057,155 @@ mod tests {
+             "1.0 should map to END_ANGLE ({END_ANGLE}), got {angle_1}"
+         );
+     }
++
++    // -----------------------------------------------------------------------
++    // Host modulation overlay
++    // -----------------------------------------------------------------------
++
++    use crate::host_modulation::{DialHost, ModColors};
++    use optin_guest::{
++        FLAG_ASSIGNABLE, FLAG_ASSIGNING, FLAG_MAPPED, FLAG_MODULATED, GLOW_BOUND, ParamDisplay,
++    };
++
++    /// A record whose reach is given as fractions of the range (the dial is drawn at the normalized
++    /// value, so these are what it reads).
++    fn host(flags: u32, reach_lo: f64, reach_hi: f64) -> DialHost {
++        DialHost {
++            display: ParamDisplay {
++                flags,
++                reach_lo,
++                reach_hi,
++                reach_lo_norm: reach_lo,
++                reach_hi_norm: reach_hi,
++                ..Default::default()
++            },
++            colors: ModColors::default(),
++        }
++    }
++
++    fn render_with_host(base: f32, overlay: Option<&DialHost>) -> Pixmap {
++        let mut pm = render_with_modulation(base, Some(base));
++        if let Some(h) = overlay {
++            let center = MODULATION_TEST_CENTER as f32 + 0.5;
++            draw_dial_host_overlay(
++                &mut pm,
++                center,
++                center,
++                MODULATION_TEST_RADIUS as f32,
++                1.0,
++                base,
++                h,
++            );
++        }
++        pm
++    }
++
++    /// The pixel on the host ring's centre line at `degrees` (screen convention, y down).
++    fn ring_pixel(pm: &Pixmap, degrees: f32) -> tiny_skia::PremultipliedColorU8 {
++        let (ring_radius, _) = host_ring(MODULATION_TEST_RADIUS as f32, 1.0);
++        let center = MODULATION_TEST_CENTER as f32 + 0.5;
++        let (x, y) = arc_point(center, center, ring_radius, degrees.to_radians());
++        pm.pixel(x.floor() as u32, y.floor() as u32).unwrap()
++    }
++
++    #[test]
++    fn a_quiet_host_leaves_the_dial_byte_identical() {
++        // No extension, or a host with nothing to say about this parameter (not mapped, not
++        // modulated, not assigning), or one that maps it without modulating it: the dial is
++        // exactly the dial drawn without the overlay.
++        for n in [0.0_f32, 0.3, 0.5, 1.0] {
++            let plain = render_with_host(n, None);
++            for quiet in [
++                DialHost::default(),
++                host(0, 0.0, 0.0),
++                host(FLAG_MAPPED, 0.0, 0.0),
++            ] {
++                assert_eq!(
++                    plain.data(),
++                    render_with_host(n, Some(&quiet)).data(),
++                    "normalized {n}, {quiet:?}"
++                );
++            }
++        }
++    }
++
++    #[test]
++    fn host_reach_ring_runs_from_base_plus_reach_lo_to_base_plus_reach_hi_outside_the_track() {
++        let blue = ModColors::default().modulated;
++        let is_reach = |p: tiny_skia::PremultipliedColorU8| {
++            p.alpha() == 255
++                && p.red() == (blue.red() * 255.0).round() as u8
++                && p.green() == (blue.green() * 255.0).round() as u8
++                && p.blue() == (blue.blue() * 255.0).round() as u8
++        };
++        // One-way: base 0.5 (270 degrees, straight up) reaching +1/3 of the range, to 5/6
++        // (360 degrees, three o'clock). Its middle, 315 degrees, is on the ring; 225 is not.
++        let plain = render_with_host(0.5, None);
++        let up = render_with_host(
++            0.5,
++            Some(&host(FLAG_MAPPED | FLAG_MODULATED, 0.0, 1.0 / 3.0)),
++        );
++        assert_eq!(
++            ring_pixel(&plain, 315.0).alpha(),
++            0,
++            "the dial alone draws nothing on the host ring"
++        );
++        assert!(
++            is_reach(ring_pixel(&up, 315.0)),
++            "reach missing inside 270..360"
++        );
++        assert_eq!(
++            ring_pixel(&up, 225.0).alpha(),
++            0,
++            "reach drawn below the base"
++        );
++        // Both ways: base 0.5 reaching 1/6 each way spans 225..315 degrees.
++        let both = render_with_host(
++            0.5,
++            Some(&host(FLAG_MAPPED | FLAG_MODULATED, -1.0 / 6.0, 1.0 / 6.0)),
++        );
++        assert!(
++            is_reach(ring_pixel(&both, 270.0)),
++            "reach missing at the base"
++        );
++        assert!(
++            is_reach(ring_pixel(&both, 240.0)),
++            "reach missing below the base"
++        );
++        assert_eq!(
++            ring_pixel(&both, 330.0).alpha(),
++            0,
++            "reach drawn past base + reach_hi"
++        );
++        assert_eq!(
++            ring_pixel(&both, 210.0).alpha(),
++            0,
++            "reach drawn past base + reach_lo"
++        );
++    }
++
++    #[test]
++    fn assign_glow_is_full_where_a_click_would_bind_and_partial_on_bound_parameters() {
++        // Measured at 160 degrees, inside the sweep, where the bare dial draws nothing on the ring.
++        let alpha =
++            |flags| ring_pixel(&render_with_host(0.5, Some(&host(flags, 0.0, 0.0))), 160.0).alpha();
++        let expect = |glow: f32| (255.0 * HOST_GLOW_ALPHA * glow).round() as i32;
++        let near = |got: u8, want: i32| (i32::from(got) - want).abs() <= 1;
++        assert_eq!(alpha(FLAG_MAPPED), 0, "no glow unless assigning");
++        assert_eq!(
++            alpha(FLAG_ASSIGNING),
++            0,
++            "no glow where nothing binds or is bound"
++        );
++        // Not past the sweep: the bottom gap, where the value text sits, stays clear.
++        let gap = ring_pixel(
++            &render_with_host(0.5, Some(&host(FLAG_ASSIGNING | FLAG_ASSIGNABLE, 0.0, 0.0))),
++            90.0,
++        );
++        assert_eq!(gap.alpha(), 0, "glow drawn in the bottom gap");
++        let pickable = alpha(FLAG_ASSIGNING | FLAG_ASSIGNABLE);
++        assert!(near(pickable, expect(1.0)), "assignable alpha {pickable}");
++        let bound = alpha(FLAG_ASSIGNING | FLAG_MAPPED);
++        assert!(near(bound, expect(GLOW_BOUND)), "bound alpha {bound}");
++    }
+ }

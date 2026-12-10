@@ -1,0 +1,89 @@
+diff --git a/hd26/src/editor.rs b/hd26/src/editor.rs
+index 968fead..6bef004 100644
+--- a/hd26/src/editor.rs
++++ b/hd26/src/editor.rs
+@@ -98,6 +98,7 @@ macro_rules! dispatch {
+ 
+ struct Hd26Window {
+     gui_context: Arc<dyn GuiContext>,
++    host_mod: widgets::HostModulation,
+     surface: widgets::SoftbufferSurface,
+     physical_width: u32,
+     physical_height: u32,
+@@ -126,6 +127,7 @@ impl Hd26Window {
+         let font_data = include_bytes!("fonts/DejaVuSans.ttf");
+         let text_renderer = widgets::TextRenderer::new(font_data);
+         Self {
++            host_mod: widgets::HostModulation::new(&gui_context),
+             gui_context,
+             surface,
+             physical_width: pw,
+@@ -199,7 +201,7 @@ impl Hd26Window {
+         for &(id, label, lcx, lcy) in dials.iter() {
+             let cx = lcx * s;
+             let cy = lcy * s;
+-            let normalized = dispatch!(self, id, p => p.unmodulated_normalized_value());
++            let normalized = dispatch!(self, id, p => self.host_mod.base(p));
+             let modulated = dispatch!(self, id, p => p.modulated_normalized_value());
+             let value_text = dispatch!(self, id, p => p.normalized_value_to_string(p.modulated_normalized_value(), true));
+             let editing = self
+@@ -242,6 +244,7 @@ impl Hd26Window {
+                     mod_color,
+                 );
+             }
++            dispatch!(self, id, p => self.host_mod.draw_overlay(&mut self.surface.pixmap, (cx, cy, r, s), p));
+             self.drag.push_region(
+                 cx - r - 6.0 * s,
+                 cy - r - 14.0 * s,
+@@ -368,7 +371,7 @@ impl Hd26Window {
+         // ── Global row: Output dial + Bypass ──
+         let out_cx = 200.0 * s;
+         let out_cy = 284.0 * s;
+-        let normalized = self.params.output.unmodulated_normalized_value();
++        let normalized = self.host_mod.base(&self.params.output);
+         let modulated = self.params.output.modulated_normalized_value();
+         let value_text = self
+             .params
+@@ -393,6 +396,11 @@ impl Hd26Window {
+             caret,
+             mod_color,
+         );
++        self.host_mod.draw_overlay(
++            &mut self.surface.pixmap,
++            (out_cx, out_cy, r * 0.8, s),
++            &self.params.output,
++        );
+         self.drag.push_region(
+             out_cx - r - 6.0 * s,
+             out_cy - r,
+@@ -508,6 +516,9 @@ impl baseview::WindowHandler for Hd26Window {
+                 modifiers,
+             }) => {
+                 self.drag.set_mouse(position.x as f32, position.y as f32);
++                if self.host_mod.moved(&self.drag) {
++                    return baseview::EventStatus::Captured;
++                }
+                 if let Some(HitAction::Dial(id)) = self.drag.active_action().copied() {
+                     let shift = modifiers.contains(keyboard_types::Modifiers::SHIFT);
+                     let current = dispatch!(self, id, p => p.modulated_normalized_value());
+@@ -530,7 +541,9 @@ impl baseview::WindowHandler for Hd26Window {
+                     let is_double = self.drag.check_double_click(&region.action);
+                     match region.action {
+                         HitAction::Dial(id) => {
+-                            if is_double {
++                            if dispatch!(self, id, p => self.host_mod.press(p, &self.drag)) {
++                                // The host took the press: its pick, or a drag for the amount.
++                            } else if is_double {
+                                 self.reset_default(&setter, id);
+                             } else {
+                                 let norm = dispatch!(self, id, p => p.modulated_normalized_value());
+@@ -583,6 +596,9 @@ impl baseview::WindowHandler for Hd26Window {
+                 button: baseview::MouseButton::Left,
+                 ..
+             }) => {
++                if self.host_mod.released() {
++                    return baseview::EventStatus::Captured;
++                }
+                 if let Some(HitAction::Dial(id)) = self.drag.end_drag() {
+                     let setter = ParamSetter::new(self.gui_context.as_ref());
+                     self.end_set(&setter, id);

@@ -1,0 +1,13 @@
+diff --git a/nap/src/lib.rs b/nap/src/lib.rs
+index c36c024..d12e51a 100644
+--- a/nap/src/lib.rs
++++ b/nap/src/lib.rs
+@@ -378,7 +378,7 @@ impl Plugin for Nap {
+         tiny_skia_widgets::mseg::prepare_wave_palette_state(&mut state.fields);
+     }
+ 
+-    const NAME: &'static str = "Nap";
++    const NAME: &'static str = "Nap-feathers";
+     const VENDOR: &'static str = "mpd";
+     const URL: &'static str = "";
+     const EMAIL: &'static str = "";

@@ -1,0 +1,105 @@
+diff --git a/six-pack/src/editor.rs b/six-pack/src/editor.rs
+index 6deda50..6268a40 100644
+--- a/six-pack/src/editor.rs
++++ b/six-pack/src/editor.rs
+@@ -108,6 +108,7 @@ pub(crate) fn band_color_alpha(idx: usize, a: u8) -> tiny_skia::Color {
+ 
+ struct SixPackWindow {
+     gui_context: Arc<dyn GuiContext>,
++    host_mod: widgets::HostModulation,
+     surface: widgets::SoftbufferSurface,
+     physical_width: u32,
+     physical_height: u32,
+@@ -159,6 +160,7 @@ impl SixPackWindow {
+         let text_renderer = widgets::TextRenderer::new(font_data);
+ 
+         Self {
++            host_mod: widgets::HostModulation::new(&gui_context),
+             gui_context,
+             surface,
+             physical_width: pw,
+@@ -455,6 +457,9 @@ impl baseview::WindowHandler for SixPackWindow {
+                 modifiers,
+             }) => {
+                 self.drag.set_mouse(position.x as f32, position.y as f32);
++                if self.host_mod.moved(&self.drag) {
++                    return baseview::EventStatus::Captured;
++                }
+                 if let Some(active) = self.drag.active_action().copied() {
+                     let shift = modifiers.contains(keyboard_types::Modifiers::SHIFT);
+                     self.handle_drag(active, shift);
+@@ -486,6 +491,9 @@ impl baseview::WindowHandler for SixPackWindow {
+                 button: baseview::MouseButton::Left,
+                 ..
+             }) => {
++                if self.host_mod.released() {
++                    return baseview::EventStatus::Captured;
++                }
+                 if let Some(active) = self.drag.end_drag() {
+                     let setter = ParamSetter::new(self.gui_context.as_ref());
+                     self.end_drag_for_action(&setter, active);
+@@ -581,7 +589,9 @@ impl SixPackWindow {
+         let setter = &setter;
+         match action {
+             HitAction::GlobalDial(id) => {
+-                if is_double {
++                if self.host_mod.press(self.float_for_global(id), &self.drag) {
++                    // The host took the press: its pick, or a drag for the amount.
++                } else if is_double {
+                     let p = self.float_for_global(id);
+                     setter.begin_set_parameter(p);
+                     setter.set_parameter_normalized(p, p.default_normalized_value());
+diff --git a/six-pack/src/editor/bottom_strip.rs b/six-pack/src/editor/bottom_strip.rs
+index 6ea140e..89e67d2 100644
+--- a/six-pack/src/editor/bottom_strip.rs
++++ b/six-pack/src/editor/bottom_strip.rs
+@@ -64,7 +64,7 @@ pub(crate) fn draw(win: &mut SixPackWindow, x: f32, y: f32, w: f32, h: f32) {
+         (GlobalDialId::Mix, "", 0.0, 0.0, String::new(), None),
+     ];
+     let io_linked = win.params.io_link.value();
+-    let input_norm = win.params.input_gain.unmodulated_normalized_value();
++    let input_norm = win.host_mod.base(&win.params.input_gain);
+     let input_mod_norm = win.params.input_gain.modulated_normalized_value();
+     let input_gain = win.params.input_gain.value();
+     let input_db = nih_plug::util::gain_to_db(input_gain);
+@@ -82,14 +82,14 @@ pub(crate) fn draw(win: &mut SixPackWindow, x: f32, y: f32, w: f32, h: f32) {
+                             "{:+.1} dB",
+                             nih_plug::util::gain_to_db(win.params.output_gain.value())
+                         ),
+-                        win.params.output_gain.unmodulated_normalized_value(),
++                        win.host_mod.base(&win.params.output_gain),
+                         win.params.output_gain.modulated_normalized_value(),
+                     )
+                 }
+             }
+             GlobalDialId::Mix => (
+                 format!("{:.0}%", win.params.mix.value() * 100.0),
+-                win.params.mix.unmodulated_normalized_value(),
++                win.host_mod.base(&win.params.mix),
+                 win.params.mix.modulated_normalized_value(),
+             ),
+         };
+@@ -115,6 +115,11 @@ pub(crate) fn draw(win: &mut SixPackWindow, x: f32, y: f32, w: f32, h: f32) {
+     win.drag
+         .push_region(link_x, link_y, link_w, link_h, HitAction::IoLink);
+ 
++    // What the host's modulation adds to each dial (the linked Output mirrors Input, so it shows none).
++    let hosts = dials.map(|(id, _)| match id {
++        GlobalDialId::Output if io_linked => widgets::DialHost::default(),
++        id => win.host_mod.dial(win.float_for_global(id)),
++    });
+     let tr = &mut win.text_renderer;
+ 
+     for (i, &(id, label, normalized, modulated, ref text, ref editing)) in
+@@ -135,6 +140,11 @@ pub(crate) fn draw(win: &mut SixPackWindow, x: f32, y: f32, w: f32, h: f32) {
+             caret,
+             tiny_skia::Color::from_rgba8(255, 160, 50, 255),
+         );
++        hosts[i].draw(
++            &mut win.surface.pixmap,
++            (cx, dial_row_cy, dial_radius, s),
++            normalized,
++        );
+         let hit_w = col_spacing;
+         let hit_h = h * 0.85;
+         win.drag.push_region(

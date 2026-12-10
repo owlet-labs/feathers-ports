@@ -1,0 +1,13 @@
+diff --git a/plugins/diopser/src/lib.rs b/plugins/diopser/src/lib.rs
+index d963041..043487b 100644
+--- a/plugins/diopser/src/lib.rs
++++ b/plugins/diopser/src/lib.rs
+@@ -103,7 +103,7 @@ impl Default for Diopser {
+ }
+ 
+ impl Plugin for Diopser {
+-    const NAME: &'static str = "Diopser";
++    const NAME: &'static str = "Diopser-feathers";
+     const VENDOR: &'static str = "Robbert van der Helm";
+     const URL: &'static str = env!("CARGO_PKG_HOMEPAGE");
+     const EMAIL: &'static str = "mail@robbertvanderhelm.nl";

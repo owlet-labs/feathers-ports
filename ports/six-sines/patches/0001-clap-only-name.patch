@@ -1,0 +1,51 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 57387e6..a71368b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -6,7 +6,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+ 
+ 
+ project(six-sines VERSION 1.2.0 LANGUAGES C CXX)
+-set(PRODUCT_NAME "Six Sines")
++set(PRODUCT_NAME "Six-Sines-feathers")
+ 
+ 
+ option(USE_SANITIZER "Build and link with ASAN" FALSE)
+@@ -136,36 +136,12 @@ make_clapfirst_plugins(
+ 
+         COPY_AFTER_BUILD ${COPY_AFTER_BUILD}
+ 
+-        PLUGIN_FORMATS CLAP VST3 AUV2
++        PLUGIN_FORMATS CLAP
+ 
+         ASSET_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/${PROJECT_NAME}_assets
+-
+-        WINDOWS_FOLDER_VST3 TRUE
+-
+-        # You can add a target-per-standalone you want. Syntax here is
+-        #   target-postfix output-name clap-id
+-        # This allows you to make multiple standalones from a multi-plugin clap
+-        STANDALONE_CONFIGURATIONS
+-            standalone "${PRODUCT_NAME}" "org.baconpaul.six-sines"
+-
+-        STANDALONE_MACOS_ICON "${CMAKE_SOURCE_DIR}/resources/installer_mac/SixSinesIcon.icns"
+-        STANDALONE_WINDOWS_ICON "${CMAKE_SOURCE_DIR}/resources/icon/SixSinesIcon.ico"
+ )
+ 
+ 
+-include(cmake/basic_installer_clapfirst.cmake)
+-add_clapfirst_installer(
+-        INSTALLER_TARGET ${PROJECT_NAME}-installer
+-        ASSET_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/${PROJECT_NAME}_assets
+-        INSTALLER_PREFIX "six-sines"
+-        PRODUCT_NAME "${PRODUCT_NAME}"
+-        TARGETS
+-        ${PROJECT_NAME}_clap
+-        ${PROJECT_NAME}_vst3
+-        ${PROJECT_NAME}_auv2
+-        ${PROJECT_NAME}_standalone
+-)
+-
+ add_subdirectory(tests EXCLUDE_FROM_ALL)
+ 
+ 

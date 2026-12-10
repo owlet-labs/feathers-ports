@@ -1,0 +1,81 @@
+diff --git a/src/ui/patch-data-bindings.h b/src/ui/patch-data-bindings.h
+index fb17de2..24ab34c 100644
+--- a/src/ui/patch-data-bindings.h
++++ b/src/ui/patch-data-bindings.h
+@@ -57,7 +57,21 @@ struct PatchContinuous : jdat::Continuous
+         auto r = p->meta.name;
+         return r;
+     }
+-    float getValue() const override { return p->value; }
++    // THE HOST MODULATES THROUGH THE VALUE: p->value is then the modulated one, and the knob stands at the user's base, which the host publishes
++    float getValue() const override
++    {
++        if (editor.hostPmd == nullptr)
++            return p->value;
++        if (!toldBase)
++        {
++            toldBase = true;
++            optin_pmd_draws_from_base(editor.hostPmd, pid);
++        }
++        optin_param_mod_display d;
++        optin_pmd_read(editor.hostPmd, pid, &d);
++        return (d.value_flags & OPTIN_PARAM_MOD_DISPLAY_HAS_BASE) != 0u ? static_cast<float>(d.base) : p->value;
++    }
++    mutable bool toldBase{false};
+     std::string getValueAsStringFor(float f) const override
+     {
+         if (tsPowerPartner && tsPowerPartner->getValue())
+diff --git a/src/ui/six-sines-editor.cpp b/src/ui/six-sines-editor.cpp
+index cf644d6..854417a 100644
+--- a/src/ui/six-sines-editor.cpp
++++ b/src/ui/six-sines-editor.cpp
+@@ -121,6 +121,10 @@ SixSinesEditor::SixSinesEditor(Synth::audioToUIQueue_t &atou, Synth::mainToAudio
+     : jcmp::WindowPanel(true), audioToUI(atou), mainToAudio(utoa), audioOutputRing(aor),
+       defaultsProvider(&defaults), clapHost(h)
+ {
++    // The host's modulation display: its table, once, here on the main thread; the controls of sst-jucegui find it on this component
++    hostPmd = optin_param_mod_display_from_clap(clapHost);
++    jcmp::hostmod::install(*this, hostPmd);
++
+     setTitle("Six Sines - an Audio Rate Modulation Synthesizer");
+     setAccessible(true);
+ 
+@@ -319,6 +323,16 @@ SixSinesEditor::~SixSinesEditor()
+ 
+ void SixSinesEditor::idle()
+ {
++    if (hostPmd != nullptr)
++    {
++        // THE HOST'S MODULATION DISPLAY moved (a route, an assign, a live offset): every control redraws from the host's records.
++        const auto generation = optin_pmd_generation(hostPmd);
++        if (generation != hostPmdGeneration)
++        {
++            hostPmdGeneration = generation;
++            repaint();
++        }
++    }
+     if (getHeight() / getWidth() > edHeight / edWidth * 3)
+     {
+         SXSNLOG("Seems I have hit that renoise too-much-height bug");
+diff --git a/src/ui/six-sines-editor.h b/src/ui/six-sines-editor.h
+index 860bc35..a817d79 100644
+--- a/src/ui/six-sines-editor.h
++++ b/src/ui/six-sines-editor.h
+@@ -25,6 +25,7 @@
+ #include "sst/jucegui/style/JUCELookAndFeelAdapter.h"
+ 
+ #include <sst/jucegui/components/NamedPanel.h>
++#include <sst/jucegui/components/HostModulation.h>
+ #include <sst/jucegui/components/WindowPanel.h>
+ #include <sst/jucegui/components/Knob.h>
+ #include <sst/jucegui/components/ToolTip.h>
+@@ -84,6 +85,9 @@ struct SixSinesEditor : jcmp::WindowPanel, sst::jucegui::screens::ScreenHolder<S
+     Synth::mainToAudioQueue_T &mainToAudio;
+     Synth::audioOutputQueue_t &audioOutputRing;
+     const clap_host_t *clapHost{nullptr};
++    // The host's modulation display (level 1 of the Feathers opt-in), asked for once when the editor is made, or null
++    const optin_host_param_mod_display *hostPmd{nullptr};
++    uint64_t hostPmdGeneration{~uint64_t{0}};
+ 
+     SixSinesEditor(Synth::audioToUIQueue_t &atou, Synth::mainToAudioQueue_T &utoa,
+                    Synth::audioOutputQueue_t &aor, defaultsProvder_t &defaults,

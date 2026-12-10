@@ -1,0 +1,146 @@
+diff --git a/nih-plug/CHANGELOG.md b/nih-plug/CHANGELOG.md
+index de0bee0..627056c 100644
+--- a/nih-plug/CHANGELOG.md
++++ b/nih-plug/CHANGELOG.md
+@@ -10,6 +10,14 @@ Since there is no stable release yet, the changes are organized per day in
+ reverse chronological order. The main purpose of this document in its current
+ state is to list breaking changes.
+ 
++## [Unreleased]
++
++### Added
++
++- `GuiContext::host_extension()` looks up a host extension NIH-plug does not wrap itself,
++  and `GuiContext::param_host_id()` gives the id the host knows a parameter by, so a plugin can
++  talk to its host through such an extension.
++
+ ## [2025-02-23]
+ 
+ ### Breaking changes
+diff --git a/nih-plug/src/context/gui.rs b/nih-plug/src/context/gui.rs
+index 08a1435..9cbbd0c 100644
+--- a/nih-plug/src/context/gui.rs
++++ b/nih-plug/src/context/gui.rs
+@@ -1,5 +1,6 @@
+ //! A context passed to a plugin's editor.
+ 
++use std::ffi::{c_void, CStr};
+ use std::sync::Arc;
+ 
+ use super::PluginApi;
+@@ -63,8 +64,42 @@ pub trait GuiContext: Send + Sync + 'static {
+     /// host. If the plugin is currently processing audio, then the parameter values will be
+     /// restored at the end of the current processing cycle.
+     fn set_state(&self, state: PluginState);
++
++    /// Look up a host extension by its id, for a plugin that talks to its host through an extension
++    /// NIH-plug does not wrap itself. Returns `None` if the host does not offer the extension, or
++    /// if the plugin API has no such thing. This must be called from the main thread, for
++    /// instance from [`Editor::spawn()`][crate::prelude::Editor::spawn()]; the result may be kept
++    /// and used for as long as the plugin instance exists.
++    fn host_extension(&self, id: &CStr) -> Option<HostExtension> {
++        let _ = id;
++        None
++    }
++
++    /// The id the host knows `param` by (for CLAP, the hash of the parameter's string ID), or
++    /// `None` if `param` does not belong to this plugin or the plugin API has no such id. This is
++    /// the id host extensions take to name a parameter.
++    fn param_host_id(&self, param: ParamPtr) -> Option<u32> {
++        let _ = param;
++        None
++    }
+ }
+ 
++/// A host extension returned by [`GuiContext::host_extension()`]. Both pointers stay valid for as
++/// long as the plugin instance exists, and what they point to is the host's to keep thread safe in
++/// the ways the extension documents.
++#[derive(Debug, Clone, Copy)]
++pub struct HostExtension {
++    /// The host pointer the extension's functions take as their first argument (a
++    /// `*const clap_host` for CLAP).
++    pub host: *const c_void,
++    /// The extension's function table, as the host returned it.
++    pub extension: *const c_void,
++}
++
++// SAFETY: these point to host-owned data that the host keeps valid for the plugin's lifetime.
++unsafe impl Send for HostExtension {}
++unsafe impl Sync for HostExtension {}
++
+ /// An way to run background tasks from the plugin's GUI, equivalent to the
+ /// [`ProcessContext::execute_background()`][crate::prelude::ProcessContext::execute_background()]
+ /// and [`ProcessContext::execute_gui()`][crate::prelude::ProcessContext::execute_gui()] functions.
+diff --git a/nih-plug/src/prelude.rs b/nih-plug/src/prelude.rs
+index 853b0f0..3c186ff 100644
+--- a/nih-plug/src/prelude.rs
++++ b/nih-plug/src/prelude.rs
+@@ -17,7 +17,7 @@ pub use crate::audio_setup::{
+     new_nonzero_u32, AudioIOLayout, AuxiliaryBuffers, BufferConfig, PortNames, ProcessMode,
+ };
+ pub use crate::buffer::Buffer;
+-pub use crate::context::gui::{AsyncExecutor, GuiContext, ParamSetter};
++pub use crate::context::gui::{AsyncExecutor, GuiContext, HostExtension, ParamSetter};
+ pub use crate::context::init::InitContext;
+ pub use crate::context::process::{ProcessContext, Transport};
+ pub use crate::context::remote_controls::{
+diff --git a/nih-plug/src/wrapper/clap/context.rs b/nih-plug/src/wrapper/clap/context.rs
+index 0b148de..bf5e70f 100644
+--- a/nih-plug/src/wrapper/clap/context.rs
++++ b/nih-plug/src/wrapper/clap/context.rs
+@@ -4,9 +4,11 @@ use clap_sys::id::{clap_id, CLAP_INVALID_ID};
+ use clap_sys::string_sizes::CLAP_NAME_SIZE;
+ use std::cell::Cell;
+ use std::collections::{HashMap, VecDeque};
++use std::ffi::CStr;
+ use std::sync::Arc;
+ 
+ use super::wrapper::{OutputParamEvent, Task, Wrapper};
++use crate::context::gui::HostExtension;
+ use crate::event_loop::EventLoop;
+ use crate::prelude::{
+     ClapPlugin, GuiContext, InitContext, ParamPtr, PluginApi, PluginNoteEvent, ProcessContext,
+@@ -136,6 +138,14 @@ impl<P: ClapPlugin> GuiContext for WrapperGuiContext<P> {
+         self.wrapper.request_resize()
+     }
+ 
++    fn host_extension(&self, id: &CStr) -> Option<HostExtension> {
++        self.wrapper.host_extension(id)
++    }
++
++    fn param_host_id(&self, param: ParamPtr) -> Option<u32> {
++        self.wrapper.param_ptr_to_hash.get(&param).copied()
++    }
++
+     // All of these functions are supposed to be called from the main thread, so we'll put some
+     // trust in the caller and assume that this is indeed the case
+     unsafe fn raw_begin_set_parameter(&self, param: ParamPtr) {
+diff --git a/nih-plug/src/wrapper/clap/wrapper.rs b/nih-plug/src/wrapper/clap/wrapper.rs
+index 17195ab..1f089af 100644
+--- a/nih-plug/src/wrapper/clap/wrapper.rs
++++ b/nih-plug/src/wrapper/clap/wrapper.rs
+@@ -84,6 +84,7 @@ use std::time::Duration;
+ use super::context::{WrapperGuiContext, WrapperInitContext, WrapperProcessContext};
+ use super::descriptor::PluginDescriptor;
+ use super::util::ClapPtr;
++use crate::context::gui::HostExtension;
+ use crate::event_loop::{BackgroundThread, EventLoop, MainThreadExecutor, TASK_QUEUE_CAPACITY};
+ use crate::midi::MidiResult;
+ use crate::prelude::{
+@@ -823,6 +824,16 @@ impl<P: ClapPlugin> Wrapper<P> {
+         }
+     }
+ 
++    /// Look up a host extension by its id for [`GuiContext::host_extension()`]. Main thread only.
++    pub fn host_extension(&self, id: &CStr) -> Option<HostExtension> {
++        let extension = unsafe { query_host_extension::<c_void>(&self.host_callback, id) }?;
++
++        Some(HostExtension {
++            host: &*self.host_callback as *const clap_host as *const c_void,
++            extension: &*extension as *const c_void,
++        })
++    }
++
+     /// Convenience function for setting a value for a parameter as triggered by a VST3 parameter
+     /// update. The same rate is for updating parameter smoothing.
+     ///

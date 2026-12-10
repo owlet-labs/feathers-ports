@@ -1,0 +1,13 @@
+diff --git a/plugins/crossover/src/lib.rs b/plugins/crossover/src/lib.rs
+index ab39da0..2bb1ef7 100644
+--- a/plugins/crossover/src/lib.rs
++++ b/plugins/crossover/src/lib.rs
+@@ -159,7 +159,7 @@ impl Default for Crossover {
+ }
+ 
+ impl Plugin for Crossover {
+-    const NAME: &'static str = "Crossover";
++    const NAME: &'static str = "Crossover-feathers";
+     const VENDOR: &'static str = "Robbert van der Helm";
+     const URL: &'static str = env!("CARGO_PKG_HOMEPAGE");
+     const EMAIL: &'static str = "mail@robbertvanderhelm.nl";

@@ -1,0 +1,393 @@
+diff --git a/libs/sst/sst-jucegui/include/sst/jucegui/components/ContinuousParamEditor.h b/libs/sst/sst-jucegui/include/sst/jucegui/components/ContinuousParamEditor.h
+index d0b895d..0afd368 100644
+--- a/libs/sst/sst-jucegui/include/sst/jucegui/components/ContinuousParamEditor.h
++++ b/libs/sst/sst-jucegui/include/sst/jucegui/components/ContinuousParamEditor.h
+@@ -112,6 +112,11 @@ struct ContinuousParamEditor
+   protected:
+     float mouseDownV0, mouseDownX0, mouseDownY0;
+ 
++    // A drag the host took while it was assigning (see HostModulation.h): where it began, and how far it has come as a share of the parameter's range.
++    bool hostDrag{false};
++    float hostDownX{0.f}, hostDownY{0.f};
++    double hostTravel{0.0};
++
+     enum MouseMode
+     {
+         NONE,
+diff --git a/libs/sst/sst-jucegui/include/sst/jucegui/components/HostModulation.h b/libs/sst/sst-jucegui/include/sst/jucegui/components/HostModulation.h
+new file mode 100644
+index 0000000..a0ec981
+--- /dev/null
++++ b/libs/sst/sst-jucegui/include/sst/jucegui/components/HostModulation.h
+@@ -0,0 +1,209 @@
++/*
++ * Copyright © 2026 Owlet Records
++ * SPDX-License-Identifier: MIT
++ *
++ * This file is not part of sst-jucegui. It was added to a modified build of it by the feathers-ports patch series and is MIT-licensed, like
++ * the Feathers Device SDK headers (guest/*.h) it is written against.
++ */
++
++/*
++ * A HOST'S MODULATION DISPLAY ON sst-jucegui'S CONTINUOUS CONTROLS (level 1 of the Feathers host opt-in, com.owletrecords.opt-in.param-mod-display.v1).
++ *
++ *   - THE TABLE: the editor's root component holds the host's table as a component property (install(), once, on the main thread, when the editor is
++ *     made); a control finds it by walking up its parents. A control with no CLAP parameter id (component_adapters::setClapParamId) or an editor with no table
++ *     is not touched: every call here answers "no" and draws nothing.
++ *   - DRAWING: paintKnob() and paintTrack() draw, over the control's own paint, the reach of the host's modulation, the mark where it stands now, and the
++ *     assign glow. A control's own value is drawn as it always was.
++ *   - ASSIGNING: press() is the host's pick (or the start of the drag that sets the amount), moved() and released() carry the drag.
++ */
++
++#ifndef INCLUDE_SST_JUCEGUI_COMPONENTS_HOSTMODULATION_H
++#define INCLUDE_SST_JUCEGUI_COMPONENTS_HOSTMODULATION_H
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <optional>
++
++#include <juce_gui_basics/juce_gui_basics.h>
++
++#include "sst/jucegui/component-adapters/ComponentTags.h"
++#include "guest/param_mod_display_draw.h"
++
++namespace sst::jucegui::components::hostmod
++{
++inline const juce::Identifier &tableProperty()
++{
++    static const juce::Identifier id{"owlet.optin.param-mod-display"};
++    return id;
++}
++
++/** The editor that has the host's table says so, once, on the main thread (null takes it back). */
++inline void install(juce::Component &root, const optin_host_param_mod_display *ext)
++{
++    if (ext != nullptr)
++        root.getProperties().set(tableProperty(), static_cast<juce::int64>(reinterpret_cast<intptr_t>(ext)));
++    else
++        root.getProperties().remove(tableProperty());
++}
++
++/** A control's parameter and the host's table, or nothing when either is absent. */
++struct Taken
++{
++    const optin_host_param_mod_display *ext{nullptr};
++    uint32_t id{0};
++};
++
++inline std::optional<Taken> takenFor(const juce::Component *c)
++{
++    if (c == nullptr)
++        return std::nullopt;
++    const auto id = component_adapters::getClapParamId(const_cast<juce::Component *>(c));
++    if (!id.has_value())
++        return std::nullopt;
++    for (const juce::Component *p = c; p != nullptr; p = p->getParentComponent())
++    {
++        if (const juce::var *v = p->getProperties().getVarPointer(tableProperty()))
++        {
++            const auto *ext = reinterpret_cast<const optin_host_param_mod_display *>(static_cast<intptr_t>(static_cast<juce::int64>(*v)));
++            if (ext == nullptr)
++                return std::nullopt;
++            return Taken{ext, *id};
++        }
++    }
++    return std::nullopt;
++}
++
++inline juce::Colour colour(const optin_rgb8 &c, float alpha = 1.f) { return juce::Colour(c.red, c.green, c.blue, alpha); }
++
++/** What the host says of this control now (quiet when it says nothing). */
++struct View
++{
++    Taken taken;
++    optin_param_mod_display d{};
++    optin_param_mod_display_colors colors{};
++};
++
++inline std::optional<View> view(const juce::Component *c)
++{
++    const auto t = takenFor(c);
++    if (!t)
++        return std::nullopt;
++    View v;
++    v.taken = *t;
++    optin_pmd_read(t->ext, t->id, &v.d);
++    optin_pmd_colors(t->ext, &v.colors);
++    return v;
++}
++
++/** The control's position 0..1 of the base plus the host's live offset, when the host publishes it (the mark). */
++inline std::optional<float> markAt(const View &v, float base01, float range)
++{
++    if ((v.d.value_flags & OPTIN_PARAM_MOD_DISPLAY_HAS_LIVE_OFFSET) == 0u || v.d.live_offset == 0.0 || range <= 0.f)
++        return std::nullopt;
++    return std::clamp(base01 + static_cast<float>(v.d.live_offset) / range, 0.f, 1.f);
++}
++
++/** A rotary control: `region` is the rectangle its arcs are drawn in (the centre line of its gutter), `stroke` the gutter's width, `base01` where its fill stands,
++ *  `range` the parameter's whole range in its own units. The sweep is sst-jucegui's: 0.8 of a half turn each way from straight up. */
++inline void paintKnob(juce::Graphics &g, const juce::Component *c, juce::Rectangle<float> region, float stroke, float base01, float range)
++{
++    const auto v = view(c);
++    if (!v)
++        return;
++    const float dAng = juce::MathConstants<float>::pi * 0.8f;
++    const auto arc = [&](juce::Rectangle<float> r, float a, float b) {
++        juce::Path p;
++        p.addCentredArc(r.getCentreX(), r.getCentreY(), r.getWidth() * 0.5f, r.getHeight() * 0.5f, 0.f, dAng * (2 * a - 1), dAng * (2 * b - 1), true);
++        return p;
++    };
++    const float glow = optin_pmd_glow(v->d.flags);
++    if (glow > 0.f)
++    {
++        g.setColour(colour(v->colors.armed, 0.18f + 0.40f * glow));
++        g.strokePath(arc(region, 0.f, 1.f), juce::PathStrokeType(stroke));
++        g.setColour(colour(v->colors.armed, 0.35f + 0.65f * glow));
++        g.strokePath(arc(region.expanded(stroke * 0.5f), 0.f, 1.f), juce::PathStrokeType(1.5f));
++    }
++    float lo{0}, hi{0};
++    if (optin_pmd_reach_span(base01, &v->d, &lo, &hi))
++    {
++        g.setColour(colour(v->colors.modulated, 0.95f));
++        g.strokePath(arc(region.expanded(stroke * 0.5f + 1.5f), lo, hi), juce::PathStrokeType(2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
++    }
++    if (const auto at = markAt(*v, base01, range))
++    {
++        const float ang = dAng * (2 * *at - 1);
++        const float rad = region.getWidth() * 0.5f + stroke * 0.5f + 1.5f;
++        const juce::Point<float> p(region.getCentreX() + rad * std::sin(ang), region.getCentreY() - rad * std::cos(ang));
++        g.setColour(colour(v->colors.modulated));
++        g.fillEllipse(juce::Rectangle<float>(5.f, 5.f).withCentre(p));
++    }
++}
++
++/** A straight control: `track` is the gutter's rectangle, `vertical` whether its minimum is at the bottom (else at the left). */
++inline void paintTrack(juce::Graphics &g, const juce::Component *c, juce::Rectangle<float> track, bool vertical, float base01, float range)
++{
++    const auto v = view(c);
++    if (!v)
++        return;
++    const auto along = [&](float a, float b, float thick) {
++        if (vertical)
++        {
++            const float y1 = track.getBottom() - a * track.getHeight(), y0 = track.getBottom() - b * track.getHeight();
++            return juce::Rectangle<float>(track.getCentreX() - thick * 0.5f, y0, thick, std::max(1.f, y1 - y0));
++        }
++        const float x0 = track.getX() + a * track.getWidth(), x1 = track.getX() + b * track.getWidth();
++        return juce::Rectangle<float>(x0, track.getCentreY() - thick * 0.5f, std::max(1.f, x1 - x0), thick);
++    };
++    const float glow = optin_pmd_glow(v->d.flags);
++    if (glow > 0.f)
++    {
++        g.setColour(colour(v->colors.armed, 0.18f + 0.40f * glow));
++        g.fillRoundedRectangle(track, 2.f);
++        g.setColour(colour(v->colors.armed, 0.35f + 0.65f * glow));
++        g.drawRoundedRectangle(track.expanded(1.5f), 3.f, 1.5f);
++    }
++    float lo{0}, hi{0};
++    if (optin_pmd_reach_span(base01, &v->d, &lo, &hi))
++    {
++        g.setColour(colour(v->colors.modulated, 0.95f));
++        g.fillRoundedRectangle(along(lo, hi, 3.f).expanded(vertical ? 0.f : 0.f, 0.f), 1.5f);
++    }
++    if (const auto at = markAt(*v, base01, range))
++    {
++        g.setColour(colour(v->colors.modulated));
++        g.fillEllipse(along(*at, *at, 0.f).withSizeKeepingCentre(5.f, 5.f));
++    }
++}
++
++/** Whether the host is assigning (every control's pick, and no edit, then). */
++inline bool assigning(const juce::Component *c)
++{
++    const auto v = view(c);
++    return v && (v->d.flags & OPTIN_PARAM_MOD_DISPLAY_ASSIGNING) != 0u;
++}
++
++/** A press: true when the host took it as its pick, or as the start of the drag that sets the amount. */
++inline bool press(const juce::Component *c)
++{
++    const auto t = takenFor(c);
++    if (!t)
++        return false;
++    if (optin_pmd_assign_drag(t->ext, t->id, OPTIN_PMD_DRAG_BEGIN, 0.0))
++        return true;
++    return optin_pmd_assign_click(t->ext, t->id);
++}
++inline void moved(const juce::Component *c, double travel)
++{
++    if (const auto t = takenFor(c))
++        optin_pmd_assign_drag(t->ext, t->id, OPTIN_PMD_DRAG_MOVE, travel);
++}
++inline void released(const juce::Component *c, double travel)
++{
++    if (const auto t = takenFor(c))
++        optin_pmd_assign_drag(t->ext, t->id, OPTIN_PMD_DRAG_END, travel);
++}
++} // namespace sst::jucegui::components::hostmod
++
++#endif // INCLUDE_SST_JUCEGUI_COMPONENTS_HOSTMODULATION_H
+diff --git a/libs/sst/sst-jucegui/src/sst/jucegui/components/ContinuousParamEditor.cpp b/libs/sst/sst-jucegui/src/sst/jucegui/components/ContinuousParamEditor.cpp
+index 7beffe3..473031d 100644
+--- a/libs/sst/sst-jucegui/src/sst/jucegui/components/ContinuousParamEditor.cpp
++++ b/libs/sst/sst-jucegui/src/sst/jucegui/components/ContinuousParamEditor.cpp
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include <sst/jucegui/components/ContinuousParamEditor.h>
++#include <sst/jucegui/components/HostModulation.h>
+ #include <sst/jucegui/components/NamedPanel.h>
+ #include <sst/jucegui/components/TypeInOverlay.h>
+ #include <algorithm>
+@@ -45,6 +46,17 @@ void ContinuousParamEditor::mouseDown(const juce::MouseEvent &e)
+         return;
+     }
+ 
++    // THE HOST IS ASSIGNING: the press is its pick (or the start of the drag that sets the amount), and this control starts no edit.
++    if (hostmod::press(this))
++    {
++        hostDrag = true;
++        hostDownX = e.position.x;
++        hostDownY = e.position.y;
++        hostTravel = 0.0;
++        mouseMode = NONE;
++        return;
++    }
++
+     mouseMode = DRAG;
+     onBeginEdit();
+     if (isEditingMod && continuousModulatable())
+@@ -59,6 +71,12 @@ void ContinuousParamEditor::mouseUp(const juce::MouseEvent &e)
+     if (!processMouseActions())
+         return;
+ 
++    if (hostDrag)
++    {
++        hostDrag = false;
++        hostmod::released(this, hostTravel);
++        return;
++    }
+     if (mouseMode == DRAG)
+         onEndEdit();
+     mouseMode = NONE;
+@@ -69,6 +87,9 @@ void ContinuousParamEditor::mouseDoubleClick(const juce::MouseEvent &e)
+     if (!processMouseActions())
+         return;
+ 
++    if (hostmod::assigning(this)) // the second click of a pick is not a reset
++        return;
++
+     onBeginEdit();
+     continuous()->setValueFromGUI(continuous()->getDefaultValue());
+     notifyAccessibleChange();
+@@ -82,6 +103,19 @@ void ContinuousParamEditor::mouseDrag(const juce::MouseEvent &e)
+     if (!processMouseActions())
+         return;
+ 
++    if (hostDrag)
++    {
++        // the travel of the amount is the share of the range this control's own drag would move the value by (its own geometry: a vertical control takes 150 pixels for the whole
++        // range, a horizontal one its width)
++        const float hdy = -(e.position.y - hostDownY);
++        const float hdx = e.position.x - hostDownX;
++        hostTravel = direction == VERTICAL ? (hdx * 0.1 + hdy) / 150.0 : (hdx + 0.1 * hdy) / std::max(1.f, (float)getWidth());
++        if (e.mods.isShiftDown())
++            hostTravel *= 0.1;
++        hostmod::moved(this, hostTravel);
++        return;
++    }
++
+     if (mouseMode != DRAG)
+         return;
+ 
+diff --git a/libs/sst/sst-jucegui/src/sst/jucegui/components/HSlider.cpp b/libs/sst/sst-jucegui/src/sst/jucegui/components/HSlider.cpp
+index bc71bb9..0b1d77a 100644
+--- a/libs/sst/sst-jucegui/src/sst/jucegui/components/HSlider.cpp
++++ b/libs/sst/sst-jucegui/src/sst/jucegui/components/HSlider.cpp
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include <sst/jucegui/components/HSlider.h>
++#include <sst/jucegui/components/HostModulation.h>
+ #include <sst/jucegui/util/DebugHelpers.h>
+ 
+ namespace sst::jucegui::components
+@@ -125,6 +126,8 @@ void HSlider::paint(juce::Graphics &g)
+         g.fillRoundedRectangle(val, gutterheight * 0.25);
+     }
+ 
++    hostmod::paintTrack(g, this, gutter, false, v, continuous()->getMax() - continuous()->getMin());
++
+     auto hr = juce::Rectangle<float>(2 * hanRadius, 2 * hanRadius).withCentre(hc);
+ 
+     juce::Point<float> mpc{};
+diff --git a/libs/sst/sst-jucegui/src/sst/jucegui/components/HSliderFilled.cpp b/libs/sst/sst-jucegui/src/sst/jucegui/components/HSliderFilled.cpp
+index 324648c..e6b1d58 100644
+--- a/libs/sst/sst-jucegui/src/sst/jucegui/components/HSliderFilled.cpp
++++ b/libs/sst/sst-jucegui/src/sst/jucegui/components/HSliderFilled.cpp
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include <sst/jucegui/components/HSliderFilled.h>
++#include <sst/jucegui/components/HostModulation.h>
+ 
+ namespace sst::jucegui::components
+ {
+@@ -91,6 +92,8 @@ void HSliderFilled::paint(juce::Graphics &g)
+         g.fillRect(val);
+     }
+ 
++    hostmod::paintTrack(g, this, gutter, false, v, continuous()->getMax() - continuous()->getMin());
++
+     auto hr = juce::Rectangle<float>(2, gutter.getHeight()).withCentre(hc);
+ 
+     juce::Point<float> mpc;
+diff --git a/libs/sst/sst-jucegui/src/sst/jucegui/components/Knob.cpp b/libs/sst/sst-jucegui/src/sst/jucegui/components/Knob.cpp
+index 21f97ce..2341ff9 100644
+--- a/libs/sst/sst-jucegui/src/sst/jucegui/components/Knob.cpp
++++ b/libs/sst/sst-jucegui/src/sst/jucegui/components/Knob.cpp
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include <sst/jucegui/components/Knob.h>
++#include <sst/jucegui/components/HostModulation.h>
+ #include "KnobPainter.hxx"
+ 
+ namespace sst::jucegui::components
+@@ -42,6 +43,13 @@ void Knob::paint(juce::Graphics &g)
+     {
+         knobPainter(g, this, this->continuous());
+     }
++    {
++        // THE HOST'S MODULATION over the gutter (HostModulation.h): where the arcs of knobPainterNoBody are
++        const auto knobarea = b.withHeight(b.getWidth());
++        const float stroke = knobarea.getWidth() < 20 ? 3.f : 5.f;
++        hostmod::paintKnob(g, this, knobarea.toFloat().reduced(stroke * 0.5f + 1), stroke, continuous()->getValue01(),
++                           continuous()->getMax() - continuous()->getMin());
++    }
+     if (drawLabel)
+     {
+         auto textarea = b.withTrimmedTop(b.getWidth());
+diff --git a/libs/sst/sst-jucegui/src/sst/jucegui/components/VSlider.cpp b/libs/sst/sst-jucegui/src/sst/jucegui/components/VSlider.cpp
+index 12abc08..f677530 100644
+--- a/libs/sst/sst-jucegui/src/sst/jucegui/components/VSlider.cpp
++++ b/libs/sst/sst-jucegui/src/sst/jucegui/components/VSlider.cpp
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include <sst/jucegui/components/VSlider.h>
++#include <sst/jucegui/components/HostModulation.h>
+ 
+ namespace sst::jucegui::components
+ {
+@@ -90,6 +91,8 @@ void VSlider::paint(juce::Graphics &g)
+         g.fillRect(val);
+     }
+ 
++    hostmod::paintTrack(g, this, gutter, true, v, continuous()->getMax() - continuous()->getMin());
++
+     auto hr = juce::Rectangle<float>(2 * hanRadius, 2 * hanRadius).withCentre(hc);
+ 
+     juce::Point<float> mpc;
