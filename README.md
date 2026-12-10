@@ -74,7 +74,7 @@ Same rules as above: "<Name>-feathers", the CLAP id (`com.mpd.<name>`) and every
 - Verified in Feathers' host with its end-to-end editor case (patched vs baseline, extension on and off, photographs, rendered audio) for HD26, Satch, Tinylimit (both display scales) and Nap (1x; at 1.75x its window is taller than the test display, so
   the glow photograph cannot differ there); HD26 also on the value road with a test-only build whose parameters are not modulatable (not part of the series). Gated and Six Pack: run in the case at 1x for the pick, the drag and the glow (Gated's window is taller than the test display at 1.75x, so that photograph cannot differ; Six Pack's live spectrum bars move between photographs, so its final plain-vs-base photograph comparison is blind); Lincoln: full case green with its own drag distance (210 px times its window scale), which the case now takes as `_PIXELS`.
 - Soak (handler build), patched and baseline, 5 runs each for all seven: identical verdicts, no crash.
-- Warp Zone, Wavetable Filter and Minitosis (run 2026-12-10, Linux, scratch HOME, the built `.clap` files of the release): the editor case (patched vs baseline, extension on and off, photographs under reduced motion, the pick, the reach, the drag and its travel, the plain hand without an assign) and the routed-dial case, both green, on Warp Zone's Shift dial (124,37 in its 600x400 window), Wavetable Filter's Freq dial (516,590 in 900x640) and Minitosis's Mix dial (808,155 in 1140x704). Minitosis opens on the effect "None", where Mix is the only dial the port covers, and Mix rests at its maximum, where the plain-hand check cannot move it: that run starts from a hand-made state with Mix at 0.5 (the CLAP state is a u64 length and the JSON). **Not exercised: Minitosis's effect dials** (they exist only with an effect chosen). Soak (3 runs each, patched and baseline, handler build): Warp Zone and Wavetable Filter PASS 21 / SKIP 1, Minitosis PASS 20 / SKIP 2, no fail, crash or hang, identical for both builds.
+- Warp Zone, Wavetable Filter and Minitosis (run 2026-12-10, Linux, scratch HOME, the built `.clap` files of the release): the editor case (patched vs baseline, extension on and off, photographs under reduced motion, the pick, the reach, the drag and its travel, the plain hand without an assign) and the routed-dial case, both green, on Warp Zone's Shift dial (124,37 in its 600x400 window), Wavetable Filter's Freq dial (516,590 in 900x640) and Minitosis's Mix dial (808,155 in 1140x704). Minitosis opens on the effect "None", where Mix is the only dial the port covers, and Mix rests at its maximum, where the plain-hand check cannot move it: that run starts from a hand-made state with Mix at 0.5 (the CLAP state is a u64 length and the JSON). Minitosis's effect dials are recorded in the note below (2026-12-10, later). Soak (3 runs each, patched and baseline, handler build): Warp Zone and Wavetable Filter PASS 21 / SKIP 1, Minitosis PASS 20 / SKIP 2, no fail, crash or hang, identical for both builds.
 Not endorsed by, or affiliated with, the original authors.
 
 ## The Six Sines port (one plugin; CMake; AGPL-3.0-or-later; built but NOT published)
@@ -99,3 +99,14 @@ but has GPL3 dependencies, as such the combined work will be released under GPL3
 ## Compatibility notes
 
 - Spectral Compressor's editor photographs are black in the Linux test venue (software rasterisation), so for it only the pick, the drag and the host's record are verified there, not the look of the overlay.
+
+
+### Minitosis effect dials (note of 2026-12-10, Linux, scratch HOME, the built `.clap` of the release)
+
+The effect dials are drawn over by the same code as Mix (`host_dials` in the patch: the continuous dials of the effect on show, then Mix), so they were exercised with an effect chosen in a hand-made state (`effect` and `mix` set; the plugin's state is a u64 length and the JSON). Editor case (patched vs baseline, extension on and off, photographs under reduced motion, pick, reach, drag and its travel, the plain hand) and, for one dial, the routed-dial case, all green:
+- SVF: Cutoff and Resonance.
+- Reverb: Decay, Damping, Mod, Pre-delay and Width. Width rests at its maximum, where the plain hand cannot move it, so that run starts from Width at 0.5 (as for Mix).
+- Phaser: Center, Feedback and Stereo.
+- Routed dial: Reverb Decay.
+
+**Not covered by level 1, by design:** a parameter shown as a dropdown instead of a dial (for example SVF's Type and Poles) and the effect chooser itself. The effect chooser is not automatable. **Not exercised:** the other forty-odd effects, which take the same code path with their own dial positions; only the three above were driven.
