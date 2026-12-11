@@ -1,0 +1,104 @@
+# Copyright 2026 Owlet Records. Part of feathers-ports (GPL-3.0-or-later, no warranty).
+#
+# BUILD THE PORTS FOR macOS AND WINDOWS. RUN BY HAND ONLY (workflow_dispatch): nothing here runs on a push or a pull request, uses a secret, signs anything,
+# or contacts any project but crates.io and the pinned source archives already named in ports/*/SOURCE (each checked against its sha256).
+# The output is workflow ARTIFACTS: it is not a release. The release gets new assets only after a person has run these builds by hand on a Mac and a PC.
+name: ports-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ports:
+        description: "Ports to build (space separated), or 'all' for every published cargo port"
+        default: all
+      date:
+        description: "Release date for the notices (YYYY-MM-DD)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      ports: ${{ steps.list.outputs.ports }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: list
+        env:
+          WANT: ${{ inputs.ports }}
+        run: |
+          set -euo pipefail
+          all=""
+          for r in ports/*/recipe; do
+            p="$(basename "$(dirname "$r")")"
+            grep -q '^published=yes$' "$r" || continue
+            grep -q '^kind=cmake$' "$r" && continue
+            all="$all $p"
+          done
+          if [ "$WANT" = all ]; then want="$all"; else want="$WANT"; fi
+          for p in $want; do
+            case " $all " in *" $p "*) ;; *) echo "not a published cargo port: $p" >&2; exit 1 ;; esac
+          done
+          echo "ports=$(printf '%s\n' $want | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().split()))')" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos, windows]
+        port: ${{ fromJSON(needs.plan.outputs.ports) }}
+        include:
+          - { os: macos, runner: macos-14 }
+          - { os: windows, runner: windows-2022 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      FEATHERS_PORTS_DATE: ${{ inputs.date }}
+      PYTHON: ${{ matrix.os == 'windows' && 'python' || 'python3' }}
+    steps:
+      - name: Keep line endings as they are (a patch checked out with CRLF does not apply)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Build, assemble the notices, check the artefact on this OS
+        shell: bash
+        run: scripts/build-port-ci.sh "${{ matrix.port }}" "${{ matrix.os }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.os }}-${{ matrix.port }}
+          path: dist-ci/${{ matrix.os }}-${{ matrix.port }}.tar
+          retention-days: 14
+          if-no-files-found: error
+
+  collect:
+    needs: build
+    if: ${{ always() && needs.build.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: parts
+      - name: One zip per OS, and the checksums
+        env:
+          DATE: ${{ inputs.date }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          for os in macos windows; do
+            mkdir -p "stage/$os"
+            for t in parts/"$os"-*/*.tar; do [ -f "$t" ] && tar -C "stage/$os" -xf "$t"; done
+            [ -n "$(ls stage/$os)" ] || continue
+            name="feathers-ports-$DATE-$os"; [ "$os" = macos ] && name="$name-universal" || name="$name-x86_64"
+            (cd "stage/$os" && zip -qry "../../out/$name.zip" .)
+          done
+          (cd out && sha256sum ./*.zip > SHA256SUMS-ci.txt && cat SHA256SUMS-ci.txt)
+          ls -la stage/*/ | head -60
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ports-ci-${{ inputs.date }}
+          path: out/
+          retention-days: 14
