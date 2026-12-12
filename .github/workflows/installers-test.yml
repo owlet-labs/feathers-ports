@@ -29,10 +29,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos, windows]
         include:
-          - { os: macos, runner: macos-15, tag: macos-universal }
-          - { os: windows, runner: windows-2022, tag: windows-x86_64 }
+          - { leg: macos, os: macos, runner: macos-15, tag: macos-universal }
+          - { leg: windows-pwsh7, os: windows, runner: windows-2022, tag: windows-x86_64, ps: pwsh }
+          # Windows PowerShell 5.1 is what a person pasting the one-liner into the Start menu's PowerShell gets
+          - { leg: windows-ps51, os: windows, runner: windows-2022, tag: windows-x86_64, ps: powershell }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
@@ -90,9 +91,11 @@ jobs:
           echo "macOS installer: install, re-install, uninstall all as intended"
       - name: Install, check, uninstall (Windows)
         if: matrix.os == 'windows'
-        shell: pwsh
+        shell: ${{ matrix.ps }}
         run: |
           $ErrorActionPreference = 'Stop'
+          Write-Host "PowerShell $($PSVersionTable.PSVersion) $($PSVersionTable.PSEdition)"
+          [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
           Invoke-WebRequest -UseBasicParsing "$env:BASE/install-ports.ps1" -OutFile "$env:RUNNER_TEMP\install-ports.ps1"
           $clap = Join-Path $env:RUNNER_TEMP 'clap'; New-Item -ItemType Directory -Force $clap | Out-Null
           $env:FEATHERS_PORTS_BASE_URL = 'http://127.0.0.1:18080'; $env:FEATHERS_PORTS_CLAP_DIR = $clap; $env:FEATHERS_PORTS_YES = '1'
