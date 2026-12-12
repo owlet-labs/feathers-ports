@@ -1,0 +1,1 @@
+A COPY, for the installers-test workflow only (it fetches these by raw URL). The home of install-ports.sh and install-ports.ps1 is the Feathers repository (scripts/); delete this folder once the test has run.
