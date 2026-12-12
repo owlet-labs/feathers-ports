@@ -62,7 +62,7 @@ fi
 # rebuild from the bundle see the same files at the same relative places, and the rebuild needs no network. Paths in the binary are remapped to fixed prefixes (/build, /crates).
 vend="$here/vendor/$source_dir"
 # A source set whose lock names one package twice from different git revisions (nih-plug: four baseview revisions of the same version) cannot be given to cargo vendor, which refuses it. Such a set
-# (ports/<set>/VENDOR-MODE says "cargo-home") ships cargo's own offline cache instead: vendor/<set>/cargo-home, filled once by cargo fetch --locked for the Linux target and used as CARGO_HOME with --offline.
+# (ports/<set>/VENDOR-MODE says "cargo-home") ships cargo's own offline cache instead: vendor/<set>/cargo-home, filled once by cargo fetch --locked for EVERY published target (Linux, macOS arm64 and x86-64, Windows: the macOS and Windows builds link crates a Linux-only fetch leaves out, and the bundle must hold them; scripts/check-source-complete.py proves it) and used as CARGO_HOME with --offline.
 vmode="crates"; [ -f "$here/ports/$source_dir/VENDOR-MODE" ] && vmode="$(tr -d '[:space:]' < "$here/ports/$source_dir/VENDOR-MODE")"
 chome="$here/work/cargo"
 # (a --baseline build, for comparison only, is the unpatched upstream tree: it is not vendored and not offline)
@@ -72,7 +72,7 @@ elif [ "$vmode" = cargo-home ]; then
 	chome="$vend/cargo-home"
 	if [ ! -f "$vend/cargo-home.done" ]; then
 		rm -rf "$vend"; mkdir -p "$vend/cargo-home"
-		( cd "$src" && env -i PATH="$TOOLCHAIN_BIN:/usr/bin:/bin" HOME="$here/work/home" CARGO_HOME="$chome" cargo fetch --locked --target x86_64-unknown-linux-gnu ) || { rm -rf "$vend"; echo "cargo fetch failed" >&2; exit 1; }
+		( cd "$src" && env -i PATH="$TOOLCHAIN_BIN:/usr/bin:/bin" HOME="$here/work/home" CARGO_HOME="$chome" cargo fetch --locked --target x86_64-unknown-linux-gnu --target aarch64-apple-darwin --target x86_64-apple-darwin --target x86_64-pc-windows-msvc ) || { rm -rf "$vend"; echo "cargo fetch failed" >&2; exit 1; }
 		touch "$vend/cargo-home.done"
 	fi
 	rm -f "$here/work/cargo/config.toml"
