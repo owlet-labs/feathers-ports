@@ -76,6 +76,8 @@ rm -rf "$out"; mkdir -p "$out"
 if [ "$os" = macos ]; then
 	bundle="$out/$build_name.clap"; mkdir -p "$bundle/Contents/MacOS"
 	lipo -create -output "$bundle/Contents/MacOS/$build_name" "$tdir/aarch64-apple-darwin/release/lib$base.dylib" "$tdir/x86_64-apple-darwin/release/lib$base.dylib"
+	# cargo leaves the BUILD DIRECTORY as the dylib's install name: a path that exists nowhere else. Rewrite it before signing (the signature covers it).
+	install_name_tool -id "@rpath/$build_name" "$bundle/Contents/MacOS/$build_name"
 	cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -121,7 +123,8 @@ flags=""; [ "$package" = gated ] && flags="$flags --gated"; [ -f "$src/licenses/
 # CHECKS ON THE ARTEFACT, ON ITS OWN OS (the runner is the only machine that can load it): what it links, that it carries what it must, that it loads and says what it is.
 if [ "$os" = macos ]; then
 	lipo -info "$artefact/Contents/MacOS/$build_name"
-	bad="$(otool -L "$artefact/Contents/MacOS/$build_name" | tail -n +2 | awk '{print $1}' | grep -v -E '^(/usr/lib/|/System/Library/)' || true)"
+	# otool prints one section per architecture (a header line each); the entries are the tab-indented lines, the first of them the library's own install name.
+	bad="$(otool -L "$artefact/Contents/MacOS/$build_name" | grep -E '^[[:space:]]' | awk '{print $1}' | grep -v -E "^(/usr/lib/|/System/Library/|@rpath/$build_name\$)" || true)"
 	[ -z "$bad" ] || { echo "links outside the system: $bad" >&2; exit 1; }
 else
 	"$PY" -I "$here/scripts/pe-imports.py" "$artefact"
