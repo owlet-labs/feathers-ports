@@ -5,10 +5,10 @@ Nothing in the repository is pushed anywhere until step 3, and that step needs a
 
 ## What is published
 
-12 plugins, each as `<Name>-feathers.clap` (the same string is the display name and the file name, with a hyphen where the plugin's name has a space), all keeping the original CLAP id and every parameter id:
-the ten of the tract-plugin-pack project (Gated, HD26, Lincoln, Nap, Satch, Six Pack, Tinylimit, Warp Zone, Wavetable Filter, Minitosis), Diopser and Spectral Compressor of nih-plug (all GPL-3.0-or-later). A recipe whose first line is `published=yes` is in the release tooling, the source bundle and `tests/test-dist.sh`;
+13 plugins, each as `<Name>-feathers.clap` (the same string is the display name and the file name, with a hyphen where the plugin's name has a space), all keeping the original CLAP id and every parameter id:
+the eleven of the tract-plugin-pack project (Gated, HD26, Lincoln, Miff, Nap, Satch, Six Pack, Tinylimit, Warp Zone, Wavetable Filter, Minitosis), Diopser and Spectral Compressor of nih-plug (all GPL-3.0-or-later). A recipe whose first line is `published=yes` is in the release tooling, the source bundle and `tests/test-dist.sh`;
 Two recipes are not marked and stay out: Crossover (no editor) and **Six Sines** (AGPL-3.0-or-later; built and verified, kept, but an *instrument*: Feathers' Plugin device lists audio effects only, so it is not hostable in Feathers today;
-`tests/test-dist.sh` and `scripts/check-hostable.py` enforce that every published port declares the audio-effect feature). **One source asset covers all twelve** (the pack's and nih-plug's pinned archives, our patches, recipes and scripts, vendored crates):
+`tests/test-dist.sh` and `scripts/check-hostable.py` enforce that every published port declares the audio-effect feature). **One source asset covers all thirteen** (the pack's and nih-plug's pinned archives, our patches, recipes and scripts, vendored crates):
 one offer text and one MANIFEST.
 
 ## The one constant
@@ -65,7 +65,7 @@ The release limit is 2 GiB per asset; nothing is near it. `INDEX.txt` is also th
 
 ## Rebuild (only if anything changed since the build above)
 
-`export FEATHERS_PORTS_DATE=<date>`, then `scripts/build-port.sh <port>` for each cargo port (gated hd26 lincoln nap satch six-pack tinylimit warp-zone wavetable-filter minitosis diopser spectral-compressor; 1 to 3 minutes each after the first)
+`export FEATHERS_PORTS_DATE=<date>`, then `scripts/build-port.sh <port>` for each cargo port (gated hd26 lincoln miff nap satch six-pack tinylimit warp-zone wavetable-filter minitosis diopser spectral-compressor; 1 to 3 minutes each after the first)
 then `python3 scripts/make-source-bundle.py --date <date>` and `python3 scripts/make-release.py --date <date>`.
 `tests/test-dist.sh` runs inside `make-release.py` and must print `ok` for every port (compliance and hostability) and every `ok  refused:` line.
 The twelve `.clap` files of 2026-12-10 are byte-identical to the 2026-12-08 ones (checked by sha256 after the rebuild): only the notices and offers carry the new date.
@@ -75,9 +75,9 @@ The twelve `.clap` files of 2026-12-10 are byte-identical to the 2026-12-08 ones
 Draft stage: `gh release delete 2026-12-10 --repo owlet-labs/feathers-ports --cleanup-tag --yes` (nothing was visible). After publishing: the same command removes the release (the binaries and the source together, which is what the licences need:
 never delete the source first); people who downloaded keep what they have. For a corrected build make a new dated release; do not replace an asset in place. To undo the repository: `gh repo delete owlet-labs/feathers-ports --yes` (needs the `delete_repo` scope).
 
-## What is Linux-only today, and a proposal for macOS and Windows (not built, not tested)
+## macOS and Windows: built by `ports-build.yml` and load-checked on CI runners, not run in a DAW by us
 
-Today: Linux x86-64, built and run only on this machine; the `env.sh`-style assumptions (gcc-14 as compiler and linker) are Linux. A macOS or Windows build needs a workflow in the ports repository on GitHub runners, which is **proposed here and does not exist**:
+The Linux zip is built on one machine. The macOS (universal) and Windows x86-64 zips are the artefacts of a `ports-build` run (`scripts/build-port-ci.sh`, `--locked` against the same lock), and `make-release.py --ci-dir DIR --ci-run URL --ci-commit SHA` adds them to a release, verified against that run's `SHA256SUMS-ci.txt` and recorded in `INDEX.txt`; `installers-test.yml` runs both installers against them on CI before anything is published. What follows is the original proposal, kept for its reasoning. It said: Linux x86-64, built and run only on this machine; the `env.sh`-style assumptions (gcc-14 as compiler and linker) are Linux. A macOS or Windows build needs a workflow in the ports repository on GitHub runners, which is **proposed here and does not exist**:
 - a job per OS (`macos-14` for arm64 plus x86-64 by `--target`, `windows-latest`) that checks out the repository, installs the toolchain the pack pins (`rust-toolchain.toml`: channel `stable`), downloads the pinned archives into `src-cache/` (the script already checks their sha256), and runs the same `scripts/build-port.sh`, with the CLAP bundle layout the pack's own `xtask bundle` makes on those systems (a `.clap` bundle directory on macOS, a DLL named `.clap` on Windows);
 - `compliance.py` already asks `cargo metadata --filter-platform` for one triple, so it needs the target passed for each; the notices differ per OS (the macOS and Windows dependency sets are not the Linux one);
 - a source bundle that is the same for every OS, and one release holding every OS's zip.
