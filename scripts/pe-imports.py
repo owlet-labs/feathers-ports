@@ -10,7 +10,7 @@ SYSTEM = {n + ".dll" for n in (
     "kernel32 user32 gdi32 advapi32 shell32 ole32 oleaut32 shlwapi comdlg32 comctl32 ws2_32 winmm imm32 dwmapi uxtheme version bcrypt ncrypt ntdll "
     "opengl32 crypt32 secur32 userenv setupapi propsys shcore dxgi d3d11 d3d12 d3dcompiler_47 dwrite d2d1 wininet winhttp netapi32 iphlpapi rpcrt4 "
     "cfgmgr32 powrprof dbghelp normaliz msimg32 uiautomationcore msvcrt ucrtbase user kernelbase win32u gdiplus mswsock dnsapi wldap32 xinput1_4 "
-    "dinput8 hid avrt mf mfplat mfreadwrite windowscodecs dcomp dxcore").split()}
+    "bcryptprimitives dinput8 hid avrt mf mfplat mfreadwrite windowscodecs dcomp dxcore").split()}
 
 
 def imports(path):
