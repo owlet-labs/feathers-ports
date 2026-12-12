@@ -1,0 +1,111 @@
+# Copyright 2026 Owlet Records. Part of feathers-ports (GPL-3.0-or-later, no warranty).
+#
+# TEST THE ONE-COMMAND INSTALLERS ON macOS AND WINDOWS. RUN BY HAND ONLY (workflow_dispatch). It installs nothing outside the runner: it takes the zips of a finished ports-build run,
+# serves them from a local file server as a stand-in for a release (INDEX.txt and SHA256SUMS.txt written the way make-release.py writes them), runs the installer from the Feathers
+# repository against that server into a temporary CLAP folder, checks what landed, uninstalls, and checks the folder is empty again. It uses no secret beyond the read-only token.
+# On Windows it also reads the Zone.Identifier stream of a file the installer downloaded, which is the check behind the page's sentence about the Mark of the Web.
+name: installers-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: "Run id of a finished ports-build run (its artefact ports-ci-DATE holds the two zips)"
+        required: true
+      date:
+        description: "The date that run was made with (YYYY-MM-DD)"
+        required: true
+      installer_base:
+        description: "Where install-ports.sh and install-ports.ps1 are, as a raw URL ending in /scripts"
+        required: true
+        default: https://raw.githubusercontent.com/owlet-labs/feathers/main/scripts
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos, windows]
+        include:
+          - { os: macos, runner: macos-15, tag: macos-universal }
+          - { os: windows, runner: windows-2022, tag: windows-x86_64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DATE: ${{ inputs.date }}
+      RUN: ${{ inputs.build_run }}
+      BASE: ${{ inputs.installer_base }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Fetch the build run's zips and make a stand-in release
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dl mirror
+          gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --name "ports-ci-$DATE" --dir dl
+          ls -la dl
+          cp "dl/feathers-ports-$DATE-${{ matrix.tag }}.zip" "mirror/feathers-ports-${{ matrix.tag }}-$DATE.zip"
+          python3 - <<'EOF'
+          import sys, os
+          sys.path.insert(0, "scripts")
+          from release_index import make_index
+          d = os.environ["DATE"]
+          open("mirror/INDEX.txt", "w", newline="\n").write(make_index(d, ["macos", "windows"], None))
+          EOF
+          (cd mirror && python3 - <<'EOF'
+          import hashlib, glob
+          with open("SHA256SUMS.txt", "w", newline="\n") as f:
+              for n in sorted(glob.glob("*.zip") + ["INDEX.txt"]):
+                  f.write(hashlib.sha256(open(n, "rb").read()).hexdigest() + "  " + n + "\n")
+          EOF
+          cat SHA256SUMS.txt)
+      - name: Serve it
+        shell: bash
+        run: |
+          cd mirror
+          python3 -m http.server 18080 --bind 127.0.0.1 >/dev/null 2>&1 &
+          sleep 2
+          curl -fsS http://127.0.0.1:18080/SHA256SUMS.txt >/dev/null
+      - name: Install, check, uninstall (macOS)
+        if: matrix.os == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL "$BASE/install-ports.sh" -o /tmp/install-ports.sh
+          CLAP="$RUNNER_TEMP/clap"; mkdir -p "$CLAP"
+          export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
+          bash /tmp/install-ports.sh --list --base-url http://127.0.0.1:18080 --clap-dir "$CLAP"
+          bash /tmp/install-ports.sh --yes --base-url http://127.0.0.1:18080 --clap-dir "$CLAP"
+          n="$(ls "$CLAP" | grep -c -- '-feathers.clap$')"; echo "installed $n"; [ "$n" = 12 ]
+          if xattr -lr "$CLAP" | grep -q com.apple.quarantine; then echo "quarantine flag present"; exit 1; fi
+          for b in "$CLAP"/*.clap; do [ -d "$b/Contents/MacOS" ] || { echo "not a bundle: $b"; exit 1; }; done
+          bash /tmp/install-ports.sh --yes --base-url http://127.0.0.1:18080 --clap-dir "$CLAP"
+          bash /tmp/install-ports.sh --uninstall --yes --clap-dir "$CLAP"
+          [ -z "$(ls -A "$CLAP")" ] || { echo "folder not empty after uninstall"; ls -la "$CLAP"; exit 1; }
+          echo "macOS installer: install, re-install, uninstall all as intended"
+      - name: Install, check, uninstall (Windows)
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -UseBasicParsing "$env:BASE/install-ports.ps1" -OutFile "$env:RUNNER_TEMP\install-ports.ps1"
+          $clap = Join-Path $env:RUNNER_TEMP 'clap'; New-Item -ItemType Directory -Force $clap | Out-Null
+          $env:FEATHERS_PORTS_BASE_URL = 'http://127.0.0.1:18080'; $env:FEATHERS_PORTS_CLAP_DIR = $clap; $env:FEATHERS_PORTS_YES = '1'
+          $env:FEATHERS_PORTS_LIST = '1'; & "$env:RUNNER_TEMP\install-ports.ps1"; Remove-Item Env:FEATHERS_PORTS_LIST
+          & "$env:RUNNER_TEMP\install-ports.ps1"
+          $n = @(Get-ChildItem $clap -Filter '*-feathers.clap').Count; Write-Host "installed $n"; if ($n -ne 12) { throw "expected 12, found $n" }
+          Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:18080/INDEX.txt' -OutFile "$env:RUNNER_TEMP\probe.txt"
+          $streams = (Get-Item "$env:RUNNER_TEMP\probe.txt" -Stream *).Stream
+          Write-Host "streams on a file fetched with Invoke-WebRequest: $($streams -join ', ')"
+          $zi = Get-ChildItem $clap -Filter '*-feathers.clap' | ForEach-Object { (Get-Item $_.FullName -Stream *).Stream } | Where-Object { $_ -eq 'Zone.Identifier' }
+          Write-Host "installed plugins carrying Zone.Identifier: $(@($zi).Count)"
+          if (@($zi).Count -ne 0) { throw 'an installed plugin carries the Mark of the Web' }
+          & "$env:RUNNER_TEMP\install-ports.ps1" | Out-Null
+          $env:FEATHERS_PORTS_UNINSTALL = '1'; & "$env:RUNNER_TEMP\install-ports.ps1"
+          if (@(Get-ChildItem $clap).Count -ne 0) { throw 'folder not empty after uninstall' }
+          Write-Host 'Windows installer: install, re-install, uninstall all as intended'

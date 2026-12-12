@@ -2,11 +2,13 @@
 # Copyright 2026 Owlet Records. Part of feathers-ports (GPL-3.0-or-later, no warranty).
 """ASSEMBLE ONE DATED RELEASE of the published ports (every recipe marked published=yes: the pack's plugins, Diopser and Spectral Compressor): dist/release-DATE/ holds
   feathers-ports-linux-x86_64-DATE.zip      every published port's folder (the <Name>-feathers.clap and its licence, notice and source-offer files)
+  feathers-ports-macos-universal-DATE.zip   with --ci-dir: the macOS and Windows zips of a ports-build run (verified against that run's SHA256SUMS-ci.txt, renamed, not altered)
+  feathers-ports-windows-x86_64-DATE.zip
   feathers-ports-source-DATE.tar.gz         the complete corresponding source (scripts/make-source-bundle.py)
   INDEX.txt                                 the plugins, a licence per plugin, how to install, which Feathers build is needed (also README.txt in the zip)
-  SHA256SUMS.txt                            over the three files above
+  SHA256SUMS.txt                            over every file above
 
-  scripts/make-release.py [--date YYYY-MM-DD]     (needs one build-port.sh run per published port with the same FEATHERS_PORTS_DATE, then make-source-bundle.py)
+  scripts/make-release.py [--date YYYY-MM-DD] [--ci-dir DIR --ci-run URL --ci-commit SHA]     (needs one build-port.sh run per published port with the same FEATHERS_PORTS_DATE, then make-source-bundle.py)
 Refuses to assemble unless tests/test-dist.sh passes. Nothing is uploaded: scripts are in PUBLISH.md for a person to run.
 """
 import argparse, hashlib, os, re, shutil, subprocess, sys, time, zipfile
@@ -23,53 +25,19 @@ def sha(p):
     return h.hexdigest()
 
 
-# what each port's level 1 covers (the nih-plug set's sliders, the pack's rotary dials, Six Sines' knobs and sliders)
-COVERS = {"diopser": "sliders", "spectral-compressor": "sliders"}
-
-
-def recipe_var(text, key, default=""):
-    m = re.search(r'^' + key + r'="?([^"\n]*)"?$', text, re.M)
-    return m.group(1) if m else default
-
-
-def make_index(date, dirs):
-    rows = []
-    for d in dirs:
-        rt = (here / "ports" / d.name / "recipe").read_text()
-        name = recipe_var(rt, "build_name")
-        lic = recipe_var(rt, "licence", "GPL-3.0-or-later")
-        up = recipe_var(rt, "upstream_name")
-        ids = recipe_var(rt, "upstream_clap_id")
-        rows.append(f"  {name + '.clap':<40} {lic:<20} {up:<22} {COVERS.get(d.name, 'rotary dials')}   [clap id {ids}]")
-    nl = chr(10)
-    return f"""FEATHERS BUILDS, {date}: {len(dirs)} CLAP plugins, Linux x86-64 only
-https://github.com/owlet-labs/feathers-ports
-
-MODIFIED builds of other people's plugins. They are not the authors' builds, not affiliated with and not endorsed by the original authors, who are credited in each
-folder's notice. "-feathers" in a name means: the plugin with a small change, so that a host which offers the Feathers opt-in (level 1, parameter modulation display)
-can show how far its modulation reaches on the controls and take an assignment there. In any other host the plugins behave as the originals.
-
-LICENCE PER PLUGIN (also in each folder's NOTICE or MODIFIED-NOTICE, with the licence texts and those of everything linked in):
-  file                                     licence              upstream plugin        level 1 on
-{nl.join(rows)}
-Every plugin is GPL-3.0-or-later. The patches are under the licence of the file they change. No warranty.
-
-TO INSTALL BY HAND: copy the .clap file (one file per plugin) into your CLAP folder (~/.clap on Linux) and rescan in your host.
-These builds KEEP the original plugin's CLAP id and parameter ids, so patches and automation made with the original load in them. For the same reason do NOT keep the
-official build of the same plugin installed beside them: a host sees two plugins with one id. Take one or the other out of the CLAP folder.
-
-NEEDS, to be hosted in Feathers: a Feathers build with the entry-only export set and the scan and frame-teardown fixes, which is NOT the released v0.3.0. With v0.3.0 a plugin
-built with a shared libstdc++ can crash the scan. All of these are audio effects, which is what Feathers' Plugin device hosts. Other hosts: untested here. macOS and Windows: not built, not tested.
-
-SOURCE: every folder's SOURCE-OFFER.txt names the one source asset, feathers-ports-source-{date}.tar.gz (the upstream archives at their pinned commits, our patches, recipes and
-scripts, the vendored crates; MANIFEST.txt lists the sha256 of every member). Check the downloads with SHA256SUMS.txt.
-"""
+sys.path.insert(0, str(here / "scripts"))
+from release_index import make_index  # noqa: E402
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--date", default=os.environ.get("FEATHERS_PORTS_DATE") or time.strftime("%Y-%m-%d", time.gmtime()))
+    ap.add_argument("--ci-dir", help="the downloaded artefact of a ports-build run (its two zips and SHA256SUMS-ci.txt): adds the macOS and Windows zips")
+    ap.add_argument("--ci-run", help="the URL of that run (recorded in INDEX.txt)")
+    ap.add_argument("--ci-commit", help="the commit that run built (recorded in INDEX.txt)")
     a = ap.parse_args()
+    if a.ci_dir and not (a.ci_run and a.ci_commit):
+        raise SystemExit("--ci-dir needs --ci-run and --ci-commit: the index states where those binaries came from")
     if subprocess.call([str(here / "tests/test-dist.sh")]) != 0:
         raise SystemExit("tests/test-dist.sh fails: not assembling a release")
     bundle = here / "dist" / f"feathers-ports-source-{a.date}.tar.gz"
@@ -86,7 +54,25 @@ def main():
             if bundle.name not in offer:
                 raise SystemExit(f"{d}/SOURCE-OFFER.txt names a different source bundle than {bundle.name}: rebuild every port with FEATHERS_PORTS_DATE={a.date}")
             ports.append(d)
-    index = make_index(a.date, ports)
+    ci = None
+    ci_zips = []
+    if a.ci_dir:
+        cdir = Path(a.ci_dir)
+        sums = {}
+        for line in (cdir / "SHA256SUMS-ci.txt").read_text().splitlines():
+            h, _, n = line.partition("  ")
+            sums[n.strip().lstrip("./")] = h
+        for osname, tag in (("macos", "macos-universal"), ("windows", "windows-x86_64")):
+            found = sorted(cdir.glob(f"feathers-ports-{a.date}-{tag}.zip"))
+            if len(found) != 1:
+                raise SystemExit(f"{cdir} holds no feathers-ports-{a.date}-{tag}.zip (was the run made with date={a.date}?)")
+            z = found[0]
+            if sha(z) != sums.get(z.name):
+                raise SystemExit(f"{z.name}: sha256 differs from the run's SHA256SUMS-ci.txt")
+            ci_zips.append((z, f"feathers-ports-{tag}-{a.date}.zip"))
+        ci = {"run": a.ci_run, "commit": a.ci_commit, "sums": {new: sums[z.name] for z, new in ci_zips}}
+    systems = ["linux"] + (["macos", "windows"] if ci else [])
+    index = make_index(a.date, systems, ci)
     out = here / "dist" / f"release-{a.date}"
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
@@ -102,7 +88,22 @@ def main():
         z.writestr("README.txt", index)
     shutil.copy(bundle, out / bundle.name)
     (out / "INDEX.txt").write_text(index)
-    (out / "SHA256SUMS.txt").write_text("".join(f"{sha(p)}  {p.name}\n" for p in (zname, out / bundle.name, out / "INDEX.txt")))
+    for z, new in ci_zips:
+        shutil.copy(z, out / new)
+    if ci:
+        # THE BUNDLE MUST HOLD EVERY CRATE EVERY SYSTEM IN THIS RELEASE LINKS: checked against the bundle's own MANIFEST.txt, the artefact that is published
+        import tarfile
+        with tarfile.open(bundle) as tf:
+            mf = [m for m in tf.getmembers() if m.name.endswith("/MANIFEST.txt")][0]
+            manifest = out / "MANIFEST.check.txt"
+            manifest.write_bytes(tf.extractfile(mf).read())
+        rc = subprocess.call([sys.executable, "-I", str(here / "scripts/check-source-complete.py"), "--manifest", str(manifest)])
+        manifest.unlink()
+        if rc != 0:
+            shutil.rmtree(out, ignore_errors=True)
+            raise SystemExit("the source bundle is missing crates that a published binary links: not assembling")
+    assets = [zname] + [out / new for _, new in ci_zips] + [out / bundle.name, out / "INDEX.txt"]
+    (out / "SHA256SUMS.txt").write_text("".join(f"{sha(p)}  {p.name}\n" for p in assets))
     for p in sorted(out.iterdir()):
         print(f"{p.stat().st_size:>12}  {p.name}")
 
