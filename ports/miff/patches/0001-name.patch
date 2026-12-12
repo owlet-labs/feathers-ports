@@ -1,0 +1,13 @@
+diff --git a/miff/src/lib.rs b/miff/src/lib.rs
+index 5f69e60..4dced9f 100644
+--- a/miff/src/lib.rs
++++ b/miff/src/lib.rs
+@@ -202,7 +202,7 @@ impl Plugin for Miff {
+         tiny_skia_widgets::mseg::prepare_wave_palette_state(&mut state.fields);
+     }
+ 
+-    const NAME: &'static str = "Miff";
++    const NAME: &'static str = "Miff-feathers";
+     const VENDOR: &'static str = "Michael Dungan";
+     const URL: &'static str = "https://github.com/xxx/miff";
+     const EMAIL: &'static str = "no-reply@example.com";

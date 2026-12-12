@@ -1,0 +1,114 @@
+diff --git a/miff/src/editor.rs b/miff/src/editor.rs
+index 6db9fe9..3ad57f2 100644
+--- a/miff/src/editor.rs
++++ b/miff/src/editor.rs
+@@ -143,6 +143,7 @@ pub(crate) fn strip_regions(
+ 
+ struct MiffWindow {
+     gui_context: Arc<dyn GuiContext>,
++    host_mod: widgets::HostModulation,
+     surface: widgets::SoftbufferSurface,
+     physical_width: u32,
+     physical_height: u32,
+@@ -206,6 +207,7 @@ impl MiffWindow {
+         let wave_palette = params.wave_palette.clone();
+ 
+         Self {
++            host_mod: widgets::HostModulation::new(&gui_context),
+             gui_context,
+             surface,
+             physical_width: pw,
+@@ -474,7 +476,7 @@ impl MiffWindow {
+                 }
+                 HitAction::MixDial => {
+                     let p = &self.params.mix;
+-                    let unmod = p.unmodulated_normalized_value();
++                    let unmod = self.host_mod.base(p);
+                     let modulated = p.modulated_normalized_value();
+                     let value_text = p.normalized_value_to_string(modulated, true);
+                     let editing_buf = self
+@@ -499,10 +501,15 @@ impl MiffWindow {
+                         caret,
+                         tiny_skia::Color::from_rgba8(255, 160, 50, 255),
+                     );
++                    self.host_mod.dial(p).draw(
++                        &mut self.surface.pixmap,
++                        (cx, cy, radius, scale),
++                        unmod,
++                    );
+                 }
+                 HitAction::GainDial => {
+                     let p = &self.params.gain;
+-                    let unmod = p.unmodulated_normalized_value();
++                    let unmod = self.host_mod.base(p);
+                     let modulated = p.modulated_normalized_value();
+                     let value_text = p.normalized_value_to_string(modulated, true);
+                     let editing_buf = self
+@@ -527,10 +534,15 @@ impl MiffWindow {
+                         caret,
+                         tiny_skia::Color::from_rgba8(255, 160, 50, 255),
+                     );
++                    self.host_mod.dial(p).draw(
++                        &mut self.surface.pixmap,
++                        (cx, cy, radius, scale),
++                        unmod,
++                    );
+                 }
+                 HitAction::LengthDial => {
+                     let p = &self.params.length;
+-                    let unmod = p.unmodulated_normalized_value();
++                    let unmod = self.host_mod.base(p);
+                     let modulated = p.modulated_normalized_value();
+                     let value_text = p.normalized_value_to_string(modulated, true);
+                     let editing_buf = self
+@@ -555,6 +567,11 @@ impl MiffWindow {
+                         caret,
+                         tiny_skia::Color::from_rgba8(255, 160, 50, 255),
+                     );
++                    self.host_mod.dial(p).draw(
++                        &mut self.surface.pixmap,
++                        (cx, cy, radius, scale),
++                        unmod,
++                    );
+                 }
+             }
+         }
+@@ -626,6 +643,9 @@ impl baseview::WindowHandler for MiffWindow {
+                 let x = position.x as f32;
+                 let y = position.y as f32;
+                 self.drag.set_mouse(x, y);
++                if self.host_mod.moved(&self.drag) {
++                    return baseview::EventStatus::Captured;
++                }
+                 self.mseg_state.clear_hover_hint();
+                 self.update_modifiers(modifiers);
+ 
+@@ -767,6 +787,18 @@ impl baseview::WindowHandler for MiffWindow {
+                         }
+ 
+                         if let Some(region) = self.drag.hit_test().cloned() {
++                            // The host's own press on a dial: its pick, or the start of the drag for the amount.
++                            let host_press = match region.action {
++                                HitAction::MixDial => self.host_mod.press(&self.params.mix, &self.drag),
++                                HitAction::GainDial => self.host_mod.press(&self.params.gain, &self.drag),
++                                HitAction::LengthDial => {
++                                    self.host_mod.press(&self.params.length, &self.drag)
++                                }
++                                HitAction::ModeSelector => false,
++                            };
++                            if host_press {
++                                return baseview::EventStatus::Captured;
++                            }
+                             let is_double = self.drag.check_double_click(&region.action);
+                             match region.action {
+                                 HitAction::MixDial => {
+@@ -863,6 +895,9 @@ impl baseview::WindowHandler for MiffWindow {
+                 button: baseview::MouseButton::Left,
+                 ..
+             }) => {
++                if self.host_mod.released() {
++                    return baseview::EventStatus::Captured;
++                }
+                 // A release ALWAYS terminates any in-flight drag, regardless of
+                 // where the cursor is — a controls drag started on a dial can be
+                 // released over the MSEG region (~55% of the window), and the
