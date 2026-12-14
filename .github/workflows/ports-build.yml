@@ -51,7 +51,7 @@ jobs:
         os: [macos, windows]
         port: ${{ fromJSON(needs.plan.outputs.ports) }}
         include:
-          - { os: macos, runner: macos-14 }
+          - { os: macos, runner: macos-15 }
           - { os: windows, runner: windows-2022 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90

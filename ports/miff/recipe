@@ -1,0 +1,12 @@
+# Level 1 covers the Mix and Gain dials. Length is not automatable in the original plugin, so the host cannot route it and it has no overlay.
+# To check the plain hand on Mix, start from a state with Mix below its maximum (it rests at 1.0, where a plain drag cannot move it), as for Minitosis.
+published=yes
+package=miff
+source_dir=tract-pack
+toolchain=stable
+target_group=tract-pack
+upstream_name="Miff"
+build_name="Miff-feathers"
+upstream_clap_id=com.mpd.miff
+lib=libmiff.so
+notice_origin="a plugin of the tract-plugin-pack project by Michael Dungan (GPL-3.0-or-later; the nih-plug fork it builds on is ISC)"

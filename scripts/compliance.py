@@ -20,9 +20,9 @@ from pathlib import Path
 NOTICE_PREFIX = ("license", "licence", "copying", "copyright", "notice", "unlicense")
 
 
-def metadata(tree, env):
+def metadata(tree, env, target="x86_64-unknown-linux-gnu"):
     return json.loads(subprocess.check_output(
-        ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", "x86_64-unknown-linux-gnu"],
+        ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target],
         cwd=tree, env=env, text=True, encoding="utf-8"))
 
 
@@ -58,7 +58,7 @@ def embedded_font_licences(manifest_dir):
 def assemble(a):
     tree, out, ports = Path(a.tree), Path(a.out), Path(a.ports_dir)
     env = dict(kv.split("=", 1) for kv in a.cargo_env)
-    meta = metadata(tree, env)
+    meta = metadata(tree, env, a.target)
     pk, seen, ws, start = reachable(meta, a.package)
     plugin = pk[start[0]]
     plugin_dir = Path(plugin["manifest_path"]).parent
@@ -147,7 +147,7 @@ def assemble(a):
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(Path(src).read_bytes())
     (out / "licenses" / "INDEX.txt").write_text(
-        "Every crate linked into this build (cargo metadata --locked, normal dependencies of " + a.package + ", x86_64-unknown-linux-gnu): name version <TAB> licence expression <TAB> source\n"
+        "Every crate linked into this build (cargo metadata --locked, normal dependencies of " + a.package + ", " + a.target + "): name version <TAB> licence expression <TAB> source\n"
         + "\n".join(index) + "\n")
 
     # 4. THE NOTICE (a date, and what changed) AND THE SOURCE OFFER.
@@ -232,6 +232,7 @@ def main():
     for k in ("tree", "package", "out", "ports-dir", "upstream", "build-name", "clap-id", "rev", "url", "sha", "date", "series-date", "rustc", "port", "bundle", "note"):
         s.add_argument("--" + k, required=True)
     s.add_argument("--sources-note", default="")
+    s.add_argument("--target", default="x86_64-unknown-linux-gnu")  # the platform whose dependency set is listed (the notices differ per OS)
     s.add_argument("--cargo-env", nargs="+", required=True)
     s.add_argument("--patches", nargs="*", default=[])
     c = sub.add_parser("check")

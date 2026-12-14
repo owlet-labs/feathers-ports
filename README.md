@@ -1,13 +1,13 @@
 # feathers-ports
 
-Modified builds of twelve open-source CLAP effect plugins, made so that a host that offers the Feathers opt-in (level 1: parameter modulation display and assignment) can talk to their dials, knobs and sliders. **They are not the original authors' builds, are not affiliated with and not endorsed by the original authors**, who are credited below and in every download. In any other host they behave as the originals.
+Modified builds of thirteen open-source CLAP effect plugins, made so that a host that offers the Feathers opt-in (level 1: parameter modulation display and assignment) can talk to their dials, knobs and sliders. **They are not the original authors' builds, are not affiliated with and not endorsed by the original authors**, who are credited below and in every download. In any other host they behave as the originals.
 
 ## The ports at a glance
 
-Fourteen recipes under `ports/`: twelve are published in the dated releases (all GPL-3.0-or-later). Two are not: Crossover (name only, no editor) and Six Sines (built, **AGPL-3.0-or-later**, kept but unpublished: it is an *instrument*, and Feathers' Plugin device hosts audio effects only, so it cannot be used inside Feathers today; it will be wanted when hosted instruments exist). **All builds are Linux x86-64, built and run on one machine only; macOS and Windows are neither built nor tested.**
+Fourteen recipes under `ports/`: thirteen are published in the dated releases (all GPL-3.0-or-later). Two are not: Crossover (name only, no editor) and Six Sines (built, **AGPL-3.0-or-later**, kept but not in this release: it is an *instrument*, and the Feathers release that goes with this one (0.4.0) hosts instruments only where notes reach them, in the Rack's chain; the port has not been auditioned inside Feathers yet). **The Linux x86-64 builds were built and run on one machine. The macOS (universal) and Windows x86-64 builds are built and load-checked on continuous-integration runners (`.github/workflows/ports-build.yml`) and have not been run in a DAW by us.**
 
 - **What "-feathers" means:** the file and display name of the modified build (`HD26-feathers.clap`). The original plugin's CLAP id and every parameter id are kept, so patches and automation made with the original load in it.
-- **Install by hand:** copy the `.clap` into your CLAP folder (`~/.clap` on Linux) and rescan. **Do not keep the official build of the same plugin installed beside it: both have the same CLAP id.**
+- **Install:** one command (`curl -fsSL https://labs.owletrecords.com/ports/install.sh | bash` on macOS and Linux, `irm https://labs.owletrecords.com/ports/install.ps1 | iex` in PowerShell on Windows), or by hand: copy the `.clap` into your user CLAP folder (`~/.clap` on Linux, `~/Library/Audio/Plug-Ins/CLAP` on macOS, `%LOCALAPPDATA%\Programs\Common\CLAP` on Windows) and rescan. The macOS builds are signed ad hoc, not notarised; the Windows builds are not code-signed. **Do not keep the official build of the same plugin installed beside it: both have the same CLAP id.**
 - **Needs, to be hosted in Feathers:** a Feathers build that has the entry-only export set and the scan and frame-teardown fixes, i.e. **not the released v0.3.0** (with v0.3.0 a plugin built against a shared libstdc++ can crash the scan). Other hosts: untested.
 
 | port | upstream | licence of the build | level 1 on | status |
@@ -16,7 +16,7 @@ Fourteen recipes under `ports/`: twelve are published in the dated releases (all
 | Gated, HD26, Lincoln, Nap, Satch, Six Pack, Tinylimit | tract-plugin-pack (Michael Dungan) | GPL-3.0-or-later | the rotary dials | published |
 | Warp Zone, Wavetable Filter, Minitosis | tract-plugin-pack | GPL-3.0-or-later | their dials (Minitosis: effect dials and Mix) | published; end-to-end and soak runs recorded below |
 | Crossover | nih-plug | GPL-3.0-or-later | nothing: it has no editor (name and API patch only) | not published |
-| Six Sines | baconpaul/six-sines | **AGPL-3.0-or-later** (upstream MIT sources, JUCE 8 under the AGPL) | knobs and sliders of the main panels, macros, DAHDSR sliders | built, kept, NOT published: an instrument, which Feathers' Plugin device cannot host yet |
+| Six Sines | baconpaul/six-sines | **AGPL-3.0-or-later** (upstream MIT sources, JUCE 8 under the AGPL) | knobs and sliders of the main panels, macros, DAHDSR sliders | built, kept, NOT in this release: an instrument; hosted by Feathers 0.4.0 in the Rack's chain, not yet auditioned there |
 
 Not covered by any port: widgets that are not a plain dial or slider (XY pads, buttons, switches, choice controls, plots and waveforms, sequencer step sliders), and the pack's plugins without the shared dial path. Every build is a modified build, not the author's and not endorsed by them.
 Spectral Compressor's editor photographs are black in the Linux test venue (software rasterisation): for it only the pick, the drag and the host's record are verified, not the look of the overlay.
@@ -55,11 +55,11 @@ safe-mode range.
 Not endorsed by, or affiliated with, the original authors.
 
 
-## The tract-pack series (ten plugins)
+## The tract-pack series (eleven plugins)
 
-Gated, HD26, Lincoln, Nap, Satch, Six Pack and Tinylimit (the first seven; see below for the other three) of the tract-plugin-pack project (GPL-3.0-or-later, by Michael Dungan), built from its master of 2026-11-28 (`fa2f090`) with level 1 on their dials.
-Same rules as above: "<Name>-feathers", the CLAP id (`com.mpd.<name>`) and every parameter id kept, a MODIFIED-NOTICE.txt beside the .clap. Warp Zone, Wavetable Filter and Minitosis were added afterwards, each with its own 0002 (level 1 on its dials), ten of the pack in all. The six without the shared dial path
-(Gain Brain, GS Meter, Imagine, Miff, Multosis, Pope Scope) are not ported: built unpatched they would only repeat the author's own builds.
+Gated, HD26, Lincoln, Nap, Satch, Six Pack and Tinylimit (the first seven; see below for the other four) of the tract-plugin-pack project (GPL-3.0-or-later, by Michael Dungan), built from its master of 2026-11-28 (`fa2f090`) with level 1 on their dials.
+Same rules as above: "<Name>-feathers", the CLAP id (`com.mpd.<name>`) and every parameter id kept, a MODIFIED-NOTICE.txt beside the .clap. Warp Zone, Wavetable Filter, Minitosis and Miff were added afterwards, each with its own 0002 (level 1 on its dials; on Miff the Mix and Gain dials only, because its Length is not automatable in the original), eleven of the pack in all. The five without the shared dial path
+(Gain Brain, GS Meter, Imagine, Multosis, Pope Scope) are not ported: built unpatched they would only repeat the author's own builds.
 
     scripts/build-port.sh hd26 [--baseline]     # also: gated, lincoln, nap, satch, six-pack, tinylimit   (stable toolchain, --locked, one shared target dir)
 
@@ -79,7 +79,7 @@ Not endorsed by, or affiliated with, the original authors.
 
 ## The Six Sines port (one plugin; CMake; AGPL-3.0-or-later; built but NOT published)
 
-Six Sines is an instrument. Feathers' Plugin device lists only plugins that declare the audio-effect feature (`scripts/check-hostable.py`; Six Sines declares `instrument`), so the port shows in a DAW but not in Feathers' browser and is not part of any release. The recipe is `published=no`; everything below is the finished work, kept.
+Six Sines is an instrument. The hostability check below (`scripts/check-hostable.py`) is the audio-effect rule of Feathers before 0.4.0, and Six Sines declares `instrument`; the Plugin device of Feathers 0.4.0 hosts instruments where notes reach them (the Rack's chain), but the port has not been auditioned there, so it is not part of any release. The recipe is `published=no`; everything below is the finished work, kept.
 
 **Licence of this one, which differs from the GPL-3.0-or-later ports above: AGPL-3.0-or-later for the combined binary.** The upstream sources say "This source repo is released under the MIT license,
 but has GPL3 dependencies, as such the combined work will be released under GPL3"; this build links JUCE 8, which is offered under the AGPL-3.0, so the binary would be distributed under the AGPL-3.0-or-later

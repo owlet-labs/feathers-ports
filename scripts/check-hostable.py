@@ -7,7 +7,7 @@ feature "audio-effect" (CLAP_PLUGIN_FEATURE_AUDIO_EFFECT); an instrument or a no
 
 Each file is opened in its own process (a plugin's static initialisers do not meet another's), with an empty environment and no home directory content.
 """
-import ctypes, subprocess, sys
+import ctypes, os, subprocess, sys
 
 
 class Version(ctypes.Structure):
@@ -31,8 +31,17 @@ class Entry(ctypes.Structure):  # clap_plugin_entry_t
                 ("get_factory", ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_char_p))]
 
 
+def library_of(path):
+    """The file a host would load: a macOS .clap is a bundle directory (Contents/MacOS/<executable>); elsewhere it is the file itself."""
+    if os.path.isdir(path):
+        macos = os.path.join(path, "Contents", "MacOS")
+        names = sorted(os.listdir(macos))
+        return os.path.join(macos, names[0])
+    return path
+
+
 def child(path):
-    lib = ctypes.CDLL(path, mode=ctypes.RTLD_LOCAL)
+    lib = ctypes.CDLL(library_of(path), mode=ctypes.RTLD_LOCAL)
     entry = Entry.in_dll(lib, "clap_entry")
     if not entry.init(path.encode()):
         print("init failed")
@@ -56,7 +65,11 @@ def main():
         child(sys.argv[2])
     rc = 0
     for f in sys.argv[1:]:
-        r = subprocess.run([sys.executable, "-I", __file__, "--child", f], capture_output=True, text=True, env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin"})
+        # Linux keeps its empty environment; Windows needs SystemRoot to load a DLL at all, macOS needs nothing it does not have in /usr/bin.
+        env = {"HOME": "/nonexistent", "PATH": "/usr/bin:/bin"}
+        if sys.platform == "win32":
+            env = {k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "TEMP", "TMP")}
+        r = subprocess.run([sys.executable, "-I", __file__, "--child", f], capture_output=True, text=True, env=env)
         sys.stdout.write(r.stdout)
         if r.returncode != 0:
             rc = 1

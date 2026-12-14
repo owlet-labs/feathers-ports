@@ -74,7 +74,7 @@ def main():
         members[f"{name}/upstream/{cache.name}"] = cache
     local = {r.parent.name for r in (here / "ports").glob("*/recipe") if not re.search(r"^published=yes$", r.read_text(), re.M)}
     unused_sets = {p.parent.name for p in (here / "ports").glob("*/SOURCE")} - published_sets()
-    for sub in ("ports", "scripts", "tests"):
+    for sub in ("ports", "scripts", "tests", ".github"):  # .github: the workflow that builds the macOS and Windows binaries is part of their build instructions
         for p in sorted((here / sub).rglob("*")):
             if sub == "ports" and (p.relative_to(here / sub).parts[0] in local | unused_sets):
                 continue
