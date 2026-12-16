@@ -60,7 +60,7 @@ echo "patched: ${#applied[@]} patch(es)"
 
 build="$here/work/bs-$port"
 [ "${FEATHERS_PORTS_ASSEMBLE_ONLY:-0}" = 1 ] || rm -rf "$build"
-common=(-DCMAKE_BUILD_TYPE=Release -DSURGE_BUILD_TESTRUNNER=OFF -DSURGE_COPY_AFTER_BUILD=OFF -DSURGE_COPY_TO_PRODUCTS=ON)
+common=(-DCMAKE_BUILD_TYPE=Release -DSURGE_BUILD_TESTRUNNER=OFF -DSURGE_COPY_AFTER_BUILD=OFF -DSURGE_COPY_TO_PRODUCTS=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5)
 case "$os" in
 	linux)
 		cfg=(-G Ninja "${common[@]}" "-DCMAKE_C_FLAGS=-ffile-prefix-map=$here=/build" "-DCMAKE_CXX_FLAGS=-ffile-prefix-map=$here=/build"
