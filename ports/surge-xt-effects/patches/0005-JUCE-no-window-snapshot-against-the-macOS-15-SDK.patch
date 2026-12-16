@@ -1,0 +1,24 @@
+diff --git a/libs/JUCE/modules/juce_gui_basics/native/juce_Windowing_mac.mm b/libs/JUCE/modules/juce_gui_basics/native/juce_Windowing_mac.mm
+index ad459d4..dd9dea6 100644
+--- a/libs/JUCE/modules/juce_gui_basics/native/juce_Windowing_mac.mm
++++ b/libs/JUCE/modules/juce_gui_basics/native/juce_Windowing_mac.mm
+@@ -529,10 +529,19 @@ static Image createNSWindowSnapshot (NSWindow* nsWindow)
+         #define JUCE_DEPRECATION_IGNORED 1
+        #endif
+ 
++       #if defined (MAC_OS_VERSION_15_0) && MAC_OS_X_VERSION_MAX_ALLOWED >= MAC_OS_VERSION_15_0
++        // FEATHERS-PORT CHANGE: the macOS 15 SDK refuses CGWindowListCreateImage; no window snapshot is taken when built against it
++        CGImageRef screenShot = nullptr;
++        juce::ignoreUnused (nsWindow);
++       #else
+         CGImageRef screenShot = CGWindowListCreateImage (CGRectNull,
+                                                          kCGWindowListOptionIncludingWindow,
+                                                          (CGWindowID) [nsWindow windowNumber],
+                                                          kCGWindowImageBoundsIgnoreFraming);
++       #endif
++
++        if (screenShot == nullptr)
++            return {};
+ 
+        #if JUCE_DEPRECATION_IGNORED
+         JUCE_END_IGNORE_WARNINGS_GCC_LIKE
