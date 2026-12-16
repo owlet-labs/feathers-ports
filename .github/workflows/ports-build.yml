@@ -53,7 +53,8 @@ jobs:
           - { os: linux, runner: ubuntu-22.04 }
           - { os: macos, runner: macos-15 }
           - { os: windows, runner: windows-2022 }
-    runs-on: ${{ matrix.runner }}
+    # Surge XT Effects is built with JUCE 7, whose macOS code calls CGWindowListCreateImage: the macOS 15 SDK (Xcode 16) refuses it, so that port builds on macos-14 (Xcode 15, SDK 14).
+    runs-on: ${{ (matrix.os == 'macos' && matrix.port == 'surge-xt-effects') && 'macos-14' || matrix.runner }}
     timeout-minutes: 90
     env:
       FEATHERS_PORTS_DATE: ${{ inputs.date }}
@@ -69,7 +70,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build pkg-config libasound2-dev libx11-dev libx11-xcb-dev libxcb1-dev libxcb-icccm4-dev libxcb-dri2-0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev binutils
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libjack-jackd2-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev binutils
       - name: Build, assemble the notices, check the artefact on this OS
         shell: bash
         run: |

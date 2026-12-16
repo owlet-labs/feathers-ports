@@ -68,6 +68,8 @@ case "$os" in
 	macos)
 		cfg=(-G Ninja "${common[@]}" "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0) ;;
 	windows)
+		# C5287 (operands of different enum types) is new in the compiler of the runner and LuaJIT, which the project builds with warnings as errors, trips on it: that one warning is switched off
+		export CFLAGS="${CFLAGS:-} /wd5287" CXXFLAGS="${CXXFLAGS:-} /wd5287"
 		cfg=(-G "Visual Studio 17 2022" -A x64 "${common[@]}" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded) ;;
 esac
 if [ "${FEATHERS_PORTS_ASSEMBLE_ONLY:-0}" != 1 ]; then  # (ASSEMBLE_ONLY: package the build a previous run left in work/, without configuring or building again)
