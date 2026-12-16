@@ -44,7 +44,11 @@ def make_index(date, systems, ci=None):
         if lic != "GPL-3.0-or-later":
             others.append((build, lic))
         fmt = FORMATS.get(name, "CLAP")
-        rows.append(f"  {build + '.clap':<40} {lic:<20} {up:<22} {COVERS.get(name, 'rotary dials')}   [clap id {ids}; {fmt}]")
+        # THE ROW'S FIRST COLUMN IS THE FILE'S REAL NAME (hyphens, never a space) and the bracket is exactly "[clap id X]": the installers find the row by the file name and read the id between the
+        # brackets. The format note goes after the bracket, outside it.
+        fname = recipe_var(rt, "file_name", build)
+        note = f" {fmt}" if name in FORMATS else ""
+        rows.append(f"  {fname + '.clap':<40} {lic:<20} {up:<22} {COVERS.get(name, 'rotary dials')}   [clap id {ids}]{note}")
     nl = chr(10)
     names = ", ".join(SYSTEMS[s] for s in systems)
     licence_line = "Every plugin is GPL-3.0-or-later. "

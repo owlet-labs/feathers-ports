@@ -107,6 +107,18 @@ def main():
                     zi.date_time = (1980, 1, 1, 0, 0, 0)
                     z.writestr(zi, p.read_bytes())
         z.writestr("README.txt", index)
+    # THE INSTALLERS READ INDEX.txt: a row is found by the file's real name, and its id is what stands inside "[clap id ...]" (nothing else inside the brackets). Checked here against the folders just zipped.
+    have = {f.name for d in ports for f in d.iterdir() if f.name.endswith("-feathers.clap")}
+    seen = set()
+    for line in index.splitlines():
+        m = re.match(r"^\s+(\S+-feathers\.clap)\s", line)
+        if not m:
+            continue
+        seen.add(m.group(1))
+        if not re.search(r"\[clap id [A-Za-z0-9._-]+\]", line):
+            raise SystemExit(f"INDEX.txt row is not readable by the installers (the bracket must be exactly [clap id X]): {line}")
+    if seen != have:
+        raise SystemExit(f"INDEX.txt rows and the plugin files differ: rows only {sorted(seen - have)}, files only {sorted(have - seen)}")
     shutil.copy(bundle, out / bundle.name)
     (out / "INDEX.txt").write_text(index)
     for z, new in ci_zips:

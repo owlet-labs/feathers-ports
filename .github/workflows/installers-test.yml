@@ -80,6 +80,9 @@ jobs:
           curl -fsSL "$BASE/install-ports.sh" -o /tmp/install-ports.sh
           CLAP="$RUNNER_TEMP/clap"; mkdir -p "$CLAP"
           export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
+          # A FOREIGN PLUGIN IN A FOLDER THE INSTALLER SEARCHES, one that holds none of the ports' CLAP ids (a user who already has another CLAP plugin): grep finds nothing in it, and that must not end the script
+          mkdir -p "$RUNNER_TEMP/foreign"; printf 'a plugin that is not a port, with no port id in it' > "$RUNNER_TEMP/foreign/Foreign.clap"
+          export CLAP_PATH="$RUNNER_TEMP/foreign"
           bash /tmp/install-ports.sh --list --base-url http://127.0.0.1:18080 --clap-dir "$CLAP"
           bash /tmp/install-ports.sh --yes --base-url http://127.0.0.1:18080 --clap-dir "$CLAP"
           n="$(ls "$CLAP" | grep -c -- '-feathers.clap$')"; echo "installed $n"; [ "$n" = 14 ]
