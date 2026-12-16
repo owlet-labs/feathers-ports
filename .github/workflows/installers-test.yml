@@ -82,7 +82,7 @@ jobs:
           export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
           bash /tmp/install-ports.sh --list --base-url http://127.0.0.1:18080 --clap-dir "$CLAP"
           bash /tmp/install-ports.sh --yes --base-url http://127.0.0.1:18080 --clap-dir "$CLAP"
-          n="$(ls "$CLAP" | grep -c -- '-feathers.clap$')"; echo "installed $n"; [ "$n" = 13 ]
+          n="$(ls "$CLAP" | grep -c -- '-feathers.clap$')"; echo "installed $n"; [ "$n" = 14 ]
           if xattr -lr "$CLAP" | grep -q com.apple.quarantine; then echo "quarantine flag present"; exit 1; fi
           for b in "$CLAP"/*.clap; do [ -d "$b/Contents/MacOS" ] || { echo "not a bundle: $b"; exit 1; }; done
           bash /tmp/install-ports.sh --yes --base-url http://127.0.0.1:18080 --clap-dir "$CLAP"

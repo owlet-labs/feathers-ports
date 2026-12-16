@@ -8,7 +8,7 @@ $clap = Join-Path $env:RUNNER_TEMP 'clap'; New-Item -ItemType Directory -Force $
 $env:FEATHERS_PORTS_BASE_URL = 'http://127.0.0.1:18080'; $env:FEATHERS_PORTS_CLAP_DIR = $clap; $env:FEATHERS_PORTS_YES = '1'
 $env:FEATHERS_PORTS_LIST = '1'; & "$env:RUNNER_TEMP\install-ports.ps1"; Remove-Item Env:FEATHERS_PORTS_LIST
 & "$env:RUNNER_TEMP\install-ports.ps1"
-$n = @(Get-ChildItem $clap -Filter '*-feathers.clap').Count; Write-Host "installed $n"; if ($n -ne 13) { throw "expected 13, found $n" }
+$n = @(Get-ChildItem $clap -Filter '*-feathers.clap').Count; Write-Host "installed $n"; if ($n -ne 14) { throw "expected 14, found $n" }
 Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:18080/INDEX.txt' -OutFile "$env:RUNNER_TEMP\probe.txt"
 $streams = (Get-Item "$env:RUNNER_TEMP\probe.txt" -Stream *).Stream
 Write-Host "streams on a file fetched with Invoke-WebRequest: $($streams -join ', ')"
