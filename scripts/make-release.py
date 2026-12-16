@@ -38,6 +38,27 @@ def main():
     a = ap.parse_args()
     if a.ci_dir and not (a.ci_run and a.ci_commit):
         raise SystemExit("--ci-dir needs --ci-run and --ci-commit: the index states where those binaries came from")
+    # THE LINUX BUILDS COME FROM THE CI RUN TOO (ubuntu-22.04, glibc floor 2.35): when --ci-dir holds the Linux zip, unpack it over dist/ (each port's folder) so that the checks below and the
+    # Linux zip made from dist/ are of the CI-built files. Without it, dist/ is what a local build-port.sh run left (the earlier way).
+    if a.ci_dir:
+        lz = sorted(Path(a.ci_dir).glob(f"feathers-ports-{a.date}-linux-x86_64.zip"))
+        if lz:
+            sums_l = {}
+            for line in (Path(a.ci_dir) / "SHA256SUMS-ci.txt").read_text().splitlines():
+                h, _, n = line.partition("  ")
+                sums_l[n.strip().lstrip("./")] = h
+            if sha(lz[0]) != sums_l.get(lz[0].name):
+                raise SystemExit(f"{lz[0].name}: sha256 differs from the run's SHA256SUMS-ci.txt")
+            with zipfile.ZipFile(lz[0]) as zf:
+                tops = sorted({n.split("/")[0] for n in zf.namelist() if "/" in n})
+                for t in tops:
+                    shutil.rmtree(here / "dist" / t, ignore_errors=True)
+                zf.extractall(here / "dist")
+                for info in zf.infolist():  # zipfile drops the executable bit; a plugin file is opened by dlopen and needs none, but keep the .clap as built
+                    mode = info.external_attr >> 16
+                    if mode:
+                        os.chmod(here / "dist" / info.filename, mode)
+            print(f"linux: the CI zip {lz[0].name} unpacked over dist/ ({len(tops)} folders)")
     if subprocess.call([str(here / "tests/test-dist.sh")]) != 0:
         raise SystemExit("tests/test-dist.sh fails: not assembling a release")
     bundle = here / "dist" / f"feathers-ports-source-{a.date}.tar.gz"

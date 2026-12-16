@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Copyright 2026 Owlet Records. Part of feathers-ports (GPL-3.0-or-later, no warranty).
 #
-# BUILD ONE PORT FOR macOS OR WINDOWS, ON A GITHUB RUNNER (not for Linux: scripts/build-port.sh does that, offline and from the vendored crates).
-#   scripts/build-port-ci.sh <port> macos|windows
+# BUILD ONE PORT FOR LINUX, macOS OR WINDOWS, ON A GITHUB RUNNER (scripts/build-port.sh is the offline build from the vendored crates; this one fetches the crates from crates.io, --locked).
+# Linux: built on the oldest runner (ubuntu-22.04), then FEATHERS_PORTS_GLIBC_FLOOR (2.35) is checked on the result: a plugin built on a newer glibc does not load on an older system.
+#   scripts/build-port-ci.sh <port> linux|macos|windows
 # The same pinned archives (each checked against its sha256 in ports/<set>/SOURCE) and the same patch series as the Linux build, then cargo with
 # --locked from crates.io: THESE BUILDS ARE NOT THE OFFLINE REBUILD THE LINUX RELEASE CAN CLAIM, and the SOURCE-OFFER beside them says what was fetched.
 # macOS: arm64 and x86-64 built separately and joined by lipo into ONE universal bundle (a proper <name>.clap directory), signed ad hoc and nothing more.
 # Windows: a DLL named .clap, the C runtime linked statically. Nothing is signed or notarised on either; the README says what a user then meets.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-port="${1:?usage: build-port-ci.sh <port> macos|windows}"; os="${2:?macos or windows}"
+port="${1:?usage: build-port-ci.sh <port> linux|macos|windows}"; os="${2:?linux, macos or windows}"
 recipe="$here/ports/$port/recipe"
 [ -f "$recipe" ] || { echo "no recipe: $recipe" >&2; exit 2; }
 # shellcheck disable=SC1090
@@ -19,6 +20,7 @@ grep -q '^published=yes$' "$recipe" || { echo "$port is not published" >&2; exit
 source_dir="${source_dir:-nih-plug}"; toolchain="${toolchain:-nightly-2026-11-01}"
 PY="${PYTHON:-python3}"
 case "$os" in
+	linux) targets="x86_64-unknown-linux-gnu" ;;
 	macos) targets="aarch64-apple-darwin x86_64-apple-darwin"; export MACOSX_DEPLOYMENT_TARGET=11.0 ;;
 	windows) targets="x86_64-pc-windows-msvc" ;;
 	*) echo "unknown os: $os" >&2; exit 2 ;;
@@ -96,6 +98,9 @@ PLIST
 	codesign --force --sign - --timestamp=none "$bundle"        # ad hoc: no identity, no notarisation. An arm64 bundle does not load without it.
 	codesign --verify --strict "$bundle"
 	artefact="$bundle"; cargo_target="aarch64-apple-darwin"
+elif [ "$os" = linux ]; then
+	cp "$tdir/x86_64-unknown-linux-gnu/release/lib$base.so" "$out/$build_name.clap"
+	artefact="$out/$build_name.clap"; cargo_target="x86_64-unknown-linux-gnu"
 else
 	cp "$tdir/x86_64-pc-windows-msvc/release/$base.dll" "$out/$build_name.clap"
 	artefact="$out/$build_name.clap"; cargo_target="x86_64-pc-windows-msvc"
@@ -126,6 +131,8 @@ if [ "$os" = macos ]; then
 	# otool prints one section per architecture (a header line each); the entries are the tab-indented lines, the first of them the library's own install name.
 	bad="$(otool -L "$artefact/Contents/MacOS/$build_name" | grep -E '^[[:space:]]' | awk '{print $1}' | grep -v -E "^(/usr/lib/|/System/Library/|@rpath/$build_name\$)" || true)"
 	[ -z "$bad" ] || { echo "links outside the system: $bad" >&2; exit 1; }
+elif [ "$os" = linux ]; then
+	"$here/scripts/check-glibc-floor.sh" "${FEATHERS_PORTS_GLIBC_FLOOR:-2.35}" "$artefact"
 else
 	"$PY" -I "$here/scripts/pe-imports.py" "$artefact"
 fi

@@ -17,22 +17,39 @@ flags_for() {
 # ONLY RECIPES MARKED published=yes ARE PUBLISHED; the others (Crossover) stay local and are not checked here.
 published() { grep -q '^published=yes$' "$here/ports/$1/recipe" 2>/dev/null; }
 
-# A CMAKE PORT (Six Sines, AGPL-3.0-or-later) is checked by its own rules: its licence texts and notice, a source offer naming a bundle that exists, and that bundle holding every pinned archive of its SOURCE, its recipe and patches.
+# A CMAKE PORT (Surge XT Effects, GPL-3.0-only; Six Sines, AGPL-3.0-or-later, kept unpublished) is checked by its own rules: its licence texts and notice, a source offer naming a bundle that exists, and that bundle holding every pinned archive of its SOURCE, its recipe and patches.
 is_cmake() { grep -q '^kind=cmake$' "$here/ports/$1/recipe" 2>/dev/null; }
 cmake_port_ok() { # dir port: prints one line per problem, returns 1 if any
-	local d="$1" port="$2" f bundle listing cname rc=0
-	for f in LICENSE-AGPL-3.0.txt LICENSE-GPL-3.0.txt NOTICE.txt SOURCE-OFFER.txt BUILD-RECIPE.txt SOURCE licenses/optin-guest-LICENSE-MIT.txt licenses/six-sines-LICENSE-MIT.txt \
-		licenses/JUCE-LICENSE.md licenses/Manrope-OFL.txt licenses/AnonymousPro-OFL.txt licenses/JUCE-bundled-zlib-LICENSE.txt licenses/JUCE-bundled-libpng-LICENSE.txt; do
-		[ -s "$d/$f" ] || { echo "missing or empty: $f"; rc=1; }
-	done
+	local d="$1" port="$2" f bundle listing cname rc=0 lic builder
+	lic="$(sed -n 's/^licence="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$here/ports/$port/recipe" | head -1)"
+	if [ "$lic" = "GPL-3.0-only" ]; then
+		# Surge XT Effects: the installers read LICENSE, MODIFIED-NOTICE.txt (its first lines name the author and the licence) and SOURCE-OFFER.txt, and a file name of [A-Za-z0-9.-] only
+		builder=scripts/build-cmake-ci.sh
+		for f in LICENSE MODIFIED-NOTICE.txt SOURCE-OFFER.txt BUILD-RECIPE.txt SOURCE licenses/INDEX.txt licenses/optin-guest-LICENSE-MIT.txt licenses/surge-LICENSE-GPL-3.0.txt licenses/JUCE-LICENSE.md \
+			licenses/VST3-SDK-LICENSE.txt licenses/JUCE-bundled-zlib-README.txt licenses/JUCE-bundled-libpng-LICENSE.txt licenses/lib-eurorack-stmlib-LICENSE; do
+			[ -s "$d/$f" ] || { echo "missing or empty: $f"; rc=1; }
+		done
+		grep -q 'LICENCE OF THIS BINARY: GPL-3.0-only' "$d/MODIFIED-NOTICE.txt" 2>/dev/null || { echo "MODIFIED-NOTICE.txt does not state the GPL-3.0-only licence"; rc=1; }
+		grep -qE 'Modified: [0-9]{4}-[0-9]{2}-[0-9]{2}' "$d/MODIFIED-NOTICE.txt" 2>/dev/null || { echo "MODIFIED-NOTICE.txt has no dated change statement"; rc=1; }
+		grep -q 'THIS IS A MODIFIED BUILD of .* by .* (GPL' "$d/MODIFIED-NOTICE.txt" 2>/dev/null || { echo "MODIFIED-NOTICE.txt names no author in the form the installers read"; rc=1; }
+		grep -q 'GNU GENERAL PUBLIC LICENSE' "$d/LICENSE" 2>/dev/null || { echo "LICENSE is not the GPL"; rc=1; }
+		grep -q 'cannot be installed side by side in the same format' "$d/MODIFIED-NOTICE.txt" 2>/dev/null || { echo "MODIFIED-NOTICE.txt does not say a port and its original cannot share a format"; rc=1; }
+		for f in "$d"/*-feathers.clap; do case "$(basename "$f")" in *[!A-Za-z0-9.-]*) echo "an odd file name: $(basename "$f")"; rc=1 ;; esac; done
+	else
+		builder=scripts/build-port-cmake.sh
+		for f in LICENSE-AGPL-3.0.txt LICENSE-GPL-3.0.txt NOTICE.txt SOURCE-OFFER.txt BUILD-RECIPE.txt SOURCE licenses/optin-guest-LICENSE-MIT.txt licenses/six-sines-LICENSE-MIT.txt \
+			licenses/JUCE-LICENSE.md licenses/Manrope-OFL.txt licenses/AnonymousPro-OFL.txt licenses/JUCE-bundled-zlib-LICENSE.txt licenses/JUCE-bundled-libpng-LICENSE.txt; do
+			[ -s "$d/$f" ] || { echo "missing or empty: $f"; rc=1; }
+		done
+		grep -q 'LICENCE OF THIS BINARY: AGPL-3.0-or-later' "$d/NOTICE.txt" 2>/dev/null || { echo "NOTICE.txt does not state the AGPL-3.0-or-later licence"; rc=1; }
+		grep -qE 'WHAT WAS CHANGED, [0-9]{4}-[0-9]{2}-[0-9]{2}' "$d/NOTICE.txt" 2>/dev/null || { echo "NOTICE.txt has no dated change statement"; rc=1; }
+		grep -q 'GNU AFFERO GENERAL PUBLIC LICENSE' "$d/LICENSE-AGPL-3.0.txt" 2>/dev/null || { echo "LICENSE-AGPL-3.0.txt is not the AGPL"; rc=1; }
+	fi
 	[ -n "$(ls "$d"/patches/*.patch 2>/dev/null)" ] || { echo "no patches/"; rc=1; }
-	grep -q 'LICENCE OF THIS BINARY: AGPL-3.0-or-later' "$d/NOTICE.txt" 2>/dev/null || { echo "NOTICE.txt does not state the AGPL-3.0-or-later licence"; rc=1; }
-	grep -qE 'WHAT WAS CHANGED, [0-9]{4}-[0-9]{2}-[0-9]{2}' "$d/NOTICE.txt" 2>/dev/null || { echo "NOTICE.txt has no dated change statement"; rc=1; }
-	grep -q 'GNU AFFERO GENERAL PUBLIC LICENSE' "$d/LICENSE-AGPL-3.0.txt" 2>/dev/null || { echo "LICENSE-AGPL-3.0.txt is not the AGPL"; rc=1; }
 	bundle="$(grep -o 'feathers-ports-source-[0-9-]*\.tar\.gz' "$d/SOURCE-OFFER.txt" 2>/dev/null | head -1)"
 	if [ -n "$bundle" ] && [ -f "$here/dist/$bundle" ]; then
 		listing="$(tar -tzf "$here/dist/$bundle")"
-		for f in MANIFEST.txt scripts/build-port-cmake.sh scripts/extract-tar.py "ports/$port/recipe" "ports/$port/SOURCE"; do
+		for f in MANIFEST.txt "$builder" scripts/extract-tar.py "ports/$port/recipe" "ports/$port/SOURCE"; do
 			grep -q -- "/$f\$" <<<"$listing" || { echo "$bundle lacks $f"; rc=1; }
 		done
 		for f in "$here/ports/$port/patches/"*.patch; do grep -q -- "/ports/$port/patches/$(basename "$f")\$" <<<"$listing" || { echo "$bundle lacks patch $(basename "$f")"; rc=1; }; done
@@ -106,8 +123,17 @@ if [ -n "$cm" ]; then
 		rm -rf "$ctmp/p"; cp -a "$cm" "$ctmp/p"; ( cd "$ctmp/p" && eval "$2" )
 		if cmake_port_ok "$ctmp/p" "$cport" >/dev/null 2>&1; then bad "the checker accepted $cport with $1"; else say "ok  refused: $cport with $1"; fi
 	}
-	crefuse "no AGPL text" 'rm -f LICENSE-AGPL-3.0.txt'
-	crefuse "a notice that names the GPL, not the AGPL" "sed -i 's/AGPL-3.0-or-later/GPL-3.0-or-later/' NOTICE.txt"
+	if [ "$(sed -n 's/^licence="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$here/ports/$cport/recipe" | head -1)" = "GPL-3.0-only" ]; then
+		crefuse "no GPL text" 'rm -f LICENSE'
+		crefuse "a notice that says or-later" "sed -i 's/GPL-3.0-only/GPL-3.0-or-later/' MODIFIED-NOTICE.txt"
+		crefuse "no notice" 'rm -f MODIFIED-NOTICE.txt'
+		crefuse "a notice without the same-format statement" "sed -i 's/cannot be installed side by side in the same format/can be installed together/' MODIFIED-NOTICE.txt"
+		crefuse "no VST3 SDK licence" 'rm -f licenses/VST3-SDK-LICENSE.txt'
+		crefuse "a file name with a space" 'mv *-feathers.clap "Odd Name-feathers.clap"'
+	else
+		crefuse "no AGPL text" 'rm -f LICENSE-AGPL-3.0.txt'
+		crefuse "a notice that names the GPL, not the AGPL" "sed -i 's/AGPL-3.0-or-later/GPL-3.0-or-later/' NOTICE.txt"
+	fi
 	crefuse "no source offer" 'rm -f SOURCE-OFFER.txt'
 	crefuse "an offer naming a bundle that does not exist" "sed -i 's/feathers-ports-source-[0-9-]*.tar.gz/feathers-ports-source-1999-01-01.tar.gz/' SOURCE-OFFER.txt"
 	crefuse "no JUCE licence" 'rm -f licenses/JUCE-LICENSE.md'

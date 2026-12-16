@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Owlet Records <greatowl@owletrecords.com>
+Date: Wed, 16 Dec 2026 07:26:41 +0000
+Subject: [PATCH] Surge XT Effects: the CLAP build offers the host's
+ modulation-display table too, and the build is named -feathers (Feathers
+ pilot, CLAP stable level 1)
+
+The CLAP wrapper keeps the host and answers get_extension by name; a host-shaped prefix forwards to it so the guest header's own lookup is used. The product name gains the -feathers mark so every host lists it apart from the original.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ src/surge-fx/CMakeLists.txt       |  3 ++-
+ src/surge-fx/SurgeFXProcessor.cpp |  5 +++++
+ src/surge-fx/SurgeFXProcessor.h   | 29 ++++++++++++++++++++++++++++-
+ 3 files changed, 35 insertions(+), 2 deletions(-)
+
+diff --git a/src/surge-fx/CMakeLists.txt b/src/surge-fx/CMakeLists.txt
+index 4a47932..02d1bf0 100644
+--- a/src/surge-fx/CMakeLists.txt
++++ b/src/surge-fx/CMakeLists.txt
+@@ -4,7 +4,8 @@ project(surge-fx VERSION ${CMAKE_PROJECT_VERSION})
+ if(WIN32 AND ${CMAKE_SIZEOF_VOID_P} EQUAL 4)
+   set(SURGE_FX_PRODUCT_NAME "Surge XT Effects (32-bit)")
+ else()
+-  set(SURGE_FX_PRODUCT_NAME "Surge XT Effects")
++  # FEATHERS-PILOT CHANGE: a modified build says so in the name every host lists (the "-feathers" of the ports set)
++  set(SURGE_FX_PRODUCT_NAME "Surge XT Effects-feathers")
+ endif()
+ 
+ file(GLOB SURGE_FX_BANK_RESOURCES_GLOB
+diff --git a/src/surge-fx/SurgeFXProcessor.cpp b/src/surge-fx/SurgeFXProcessor.cpp
+index 650f3cd..3c3f2f8 100644
+--- a/src/surge-fx/SurgeFXProcessor.cpp
++++ b/src/surge-fx/SurgeFXProcessor.cpp
+@@ -40,6 +40,11 @@ SurgefxAudioProcessor::SurgefxAudioProcessor()
+                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)
+                          .withInput("Sidechain", juce::AudioChannelSet::stereo(), true))
+ {
++#if HAS_CLAP_JUCE_EXTENSIONS
++    // FEATHERS-PILOT CHANGE: the CLAP build asks its host for the modulation-display table through the wrapper
++    feathersOptIn.clapExt = [this](const char *name) { return getExtension(name); };
++#endif
++
+     auto cfg = SurgeStorage::SurgeStorageConfig::fromDataPath("");
+     cfg.createUserDirectory = false;
+     cfg.scanWavetableAndPatches = false;
+diff --git a/src/surge-fx/SurgeFXProcessor.h b/src/surge-fx/SurgeFXProcessor.h
+index 72ddd73..bae4d36 100644
+--- a/src/surge-fx/SurgeFXProcessor.h
++++ b/src/surge-fx/SurgeFXProcessor.h
+@@ -40,8 +40,21 @@
+  */
+ // FEATHERS-PILOT CHANGE: the VST3 client extension that receives the host context, and holds the host's modulation-display table (a draft interface) when the host offers it.
+ #include "feathers-optin/guest/param_mod_display_vst3.h"
++#if HAS_CLAP_JUCE_EXTENSIONS
++#include "clap-juce-extensions/clap-juce-extensions.h"
++#endif
+ struct FeathersOptIn : juce::VST3ClientExtensions
+ {
++    // THE CLAP BINDING: the wrapper keeps the host and answers get_extension by name (set by the processor). The guest header reads a clap_host's get_extension only, so a
++    // host-shaped prefix that forwards to it is handed over, and the one CLAP lookup (the v1 id, then the drafts before it) is the guest header's own.
++    std::function<const void *(const char *)> clapExt;
++    optin_pmd_clap_host_prefix_ clapHost{};
++    static const void *clapGet(const struct clap_host *h, const char *id)
++    {
++        auto *self = static_cast<FeathersOptIn *>(reinterpret_cast<const optin_pmd_clap_host_prefix_ *>(h)->host_data);
++        return self->clapExt ? self->clapExt(id) : nullptr;
++    }
++
+     void *context{nullptr};
+     optin_pmd_vst3_ref ref{nullptr};
+     const optin_host_param_mod_display *table{nullptr};
+@@ -66,8 +79,18 @@ struct FeathersOptIn : juce::VST3ClientExtensions
+     // message thread; null while the host offers nothing. The reference stays held until forget().
+     const optin_host_param_mod_display *ask()
+     {
+-        if (table || !context)
++        if (table)
++            return table;
++        if (!context)
++        {
++            if (clapExt)
++            {
++                clapHost.host_data = this;
++                clapHost.get_extension = &clapGet;
++                table = optin_param_mod_display_from_clap(reinterpret_cast<const struct clap_host *>(&clapHost));
++            }
+             return table;
++        }
+         table = optin_param_mod_display_from_vst3(context, &ref);
+         return table;
+     }
+@@ -89,6 +112,10 @@ struct FeathersOptIn : juce::VST3ClientExtensions
+ class SurgefxAudioProcessor : public juce::AudioProcessor,
+                               public juce::AudioProcessorParameter::Listener,
+                               public juce::AsyncUpdater
++#if HAS_CLAP_JUCE_EXTENSIONS
++    ,
++                              public clap_juce_extensions::clap_juce_audio_processor_capabilities
++#endif
+ {
+   public:
+     //==============================================================================

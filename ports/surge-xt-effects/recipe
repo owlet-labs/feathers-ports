@@ -1,0 +1,15 @@
+published=yes
+kind=cmake
+package=surge-xt-effects
+source_dir=surge-xt-effects
+upstream_name="Surge XT Effects"
+build_name="Surge XT Effects-feathers"
+# the file names: hyphens only (the installers accept [A-Za-z0-9.-]); the name a host lists is build_name
+file_name=Surge-XT-Effects-feathers
+upstream_clap_id=org.surge-synth-team.surge-xt-fx
+# the version lines Surge's version script reads when it finds no git (the three lines its own release pipeline writes for this tag)
+version_info="release-xt/1.3.4 f7b97c6"
+cmake_targets="surge-fx_CLAP surge-fx_VST3"
+# the JUCE and Surge sources are GPL-3.0 (JUCE is taken under its GPL-3.0 option): the binary is GPL-3.0-only, NOT "or later"
+licence="GPL-3.0-only"
+notice_origin="a plugin of the Surge XT synthesizer by the Surge Synth Team (GPL-3.0; built with the Surge project's fork of JUCE 7 under JUCE's GPL-3.0 option, and with the VST3 SDK under its GPL-3.0 option)"

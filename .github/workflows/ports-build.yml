@@ -1,6 +1,6 @@
 # Copyright 2026 Owlet Records. Part of feathers-ports (GPL-3.0-or-later, no warranty).
 #
-# BUILD THE PORTS FOR macOS AND WINDOWS. RUN BY HAND ONLY (workflow_dispatch): nothing here runs on a push or a pull request, uses a secret, signs anything,
+# BUILD THE PORTS FOR LINUX (ubuntu-22.04, glibc floor 2.35), macOS AND WINDOWS. RUN BY HAND ONLY (workflow_dispatch): nothing here runs on a push or a pull request, uses a secret, signs anything,
 # or contacts any project but crates.io and the pinned source archives already named in ports/*/SOURCE (each checked against its sha256).
 # The output is workflow ARTIFACTS: it is not a release. The release gets new assets only after a person has run these builds by hand on a Mac and a PC.
 name: ports-build
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       ports:
-        description: "Ports to build (space separated), or 'all' for every published cargo port"
+        description: "Ports to build (space separated), or 'all' for every published port (cargo and cmake)"
         default: all
       date:
         description: "Release date for the notices (YYYY-MM-DD)"
@@ -34,12 +34,11 @@ jobs:
           for r in ports/*/recipe; do
             p="$(basename "$(dirname "$r")")"
             grep -q '^published=yes$' "$r" || continue
-            grep -q '^kind=cmake$' "$r" && continue
             all="$all $p"
           done
           if [ "$WANT" = all ]; then want="$all"; else want="$WANT"; fi
           for p in $want; do
-            case " $all " in *" $p "*) ;; *) echo "not a published cargo port: $p" >&2; exit 1 ;; esac
+            case " $all " in *" $p "*) ;; *) echo "not a published port: $p" >&2; exit 1 ;; esac
           done
           echo "ports=$(printf '%s\n' $want | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().split()))')" >> "$GITHUB_OUTPUT"
 
@@ -48,9 +47,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos, windows]
+        os: [linux, macos, windows]
         port: ${{ fromJSON(needs.plan.outputs.ports) }}
         include:
+          - { os: linux, runner: ubuntu-22.04 }
           - { os: macos, runner: macos-15 }
           - { os: windows, runner: windows-2022 }
     runs-on: ${{ matrix.runner }}
@@ -64,9 +64,20 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+      - name: Linux build dependencies (the plugin GUIs link X11, ALSA, freetype and fontconfig; a CMake port needs ninja)
+        if: ${{ matrix.os == 'linux' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build pkg-config libasound2-dev libx11-dev libx11-xcb-dev libxcb1-dev libxcb-icccm4-dev libxcb-dri2-0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev binutils
       - name: Build, assemble the notices, check the artefact on this OS
         shell: bash
-        run: scripts/build-port-ci.sh "${{ matrix.port }}" "${{ matrix.os }}"
+        run: |
+          if grep -q '^kind=cmake$' "ports/${{ matrix.port }}/recipe"; then
+            scripts/build-cmake-ci.sh "${{ matrix.port }}" "${{ matrix.os }}"
+          else
+            scripts/build-port-ci.sh "${{ matrix.port }}" "${{ matrix.os }}"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.os }}-${{ matrix.port }}
@@ -88,7 +99,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          for os in macos windows; do
+          for os in linux macos windows; do
             mkdir -p "stage/$os"
             for t in parts/"$os"-*/*.tar; do [ -f "$t" ] && tar -C "stage/$os" -xf "$t"; done
             [ -n "$(ls stage/$os)" ] || continue

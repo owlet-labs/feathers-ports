@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Owlet Records <greatowl@owletrecords.com>
+Date: Tue, 15 Dec 2026 17:52:19 +0000
+Subject: [PATCH] Surge XT Effects: draw each knob and its readout at the
+ host's base while a host control drives it (Feathers pilot, draft binding)
+
+Says draws_from_base for every parameter once the host's table is known. While a record has a base the knob and readout show it, also when the
+host's modulated value reaches the editor; the live value is the dot on the reach ring. A hand on the knob edits the base.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ src/surge-fx/SurgeFXEditor.cpp | 35 +++++++++++++++++++++++++++++++---
+ src/surge-fx/SurgeFXEditor.h   |  3 +++
+ 2 files changed, 35 insertions(+), 3 deletions(-)
+
+diff --git a/src/surge-fx/SurgeFXEditor.cpp b/src/surge-fx/SurgeFXEditor.cpp
+index f740995..88a17aa 100644
+--- a/src/surge-fx/SurgeFXEditor.cpp
++++ b/src/surge-fx/SurgeFXEditor.cpp
+@@ -372,6 +372,14 @@ void SurgefxAudioProcessorEditor::setEffectType(int i)
+     picker->repaint();
+ }
+ 
++float SurgefxAudioProcessorEditor::feathersShown(int i, float v)
++{
++    auto &props = fxParamSliders[i].getProperties();
++    if (feathersDeclared && props.contains("feathersBaseVal") && !fxParamSliders[i].isMouseButtonDown())
++        return (float)props["feathersBaseVal"];
++    return v;
++}
++
+ void SurgefxAudioProcessorEditor::handleAsyncUpdate() { paramsChangedCallback(); }
+ 
+ void SurgefxAudioProcessorEditor::paramsChangedCallback()
+@@ -384,8 +392,9 @@ void SurgefxAudioProcessorEditor::paramsChangedCallback()
+         {
+             if (i < n_fx_params)
+             {
+-                fxParamSliders[i].setValue(fv[i], juce::NotificationType::dontSendNotification);
+-                fxParamDisplay[i].setDisplay(processor.getParamValueFor(i, fv[i]));
++                const float shownV = feathersShown(i, fv[i]); // FEATHERS-PILOT CHANGE: the base, while routed
++                fxParamSliders[i].setValue(shownV, juce::NotificationType::dontSendNotification);
++                fxParamDisplay[i].setDisplay(processor.getParamValueFor(i, shownV));
+             }
+             else
+             {
+@@ -924,6 +933,13 @@ void SurgefxAudioProcessorEditor::feathersPmdTick()
+         if (!t)
+             return;
+     }
++    if (!feathersDeclared)
++    {
++        // this editor draws every knob from the host's base wherever a record has one: said once per parameter
++        feathersDeclared = true;
++        for (int i = 0; i < n_fx_params; ++i)
++            (void)optin_pmd_draws_from_base(t, processor.getFeathersParamId(i));
++    }
+     optin_param_mod_display_colors colors;
+     optin_pmd_colors(t, &colors);
+     const int rgb = (colors.modulated.red << 16) | (colors.modulated.green << 8) | colors.modulated.blue;
+@@ -962,8 +978,21 @@ void SurgefxAudioProcessorEditor::feathersPmdTick()
+                 slider.repaint();
+             }
+         }
++        const bool hasBase = (rec.value_flags & OPTIN_PARAM_MOD_DISPLAY_HAS_BASE) != 0;
++        if (hasBase)
++        {
++            // the knob and its readout show the BASE; the live value is the dot on the ring
++            props.set("feathersBaseVal", (float)rec.base);
++            if (!slider.isMouseButtonDown() && std::fabs(slider.getValue() - rec.base) > 0.00005)
++            {
++                slider.setValue(rec.base, juce::NotificationType::dontSendNotification);
++                fxParamDisplay[i].setDisplay(processor.getParamValueFor(i, (float)rec.base));
++            }
++        }
++        else if (props.contains("feathersBaseVal"))
++            props.remove("feathersBaseVal");
+         const float shown = (float)slider.getValue();
+-        const float base = (rec.value_flags & OPTIN_PARAM_MOD_DISPLAY_HAS_BASE) ? (float)rec.base : shown;
++        const float base = hasBase ? (float)rec.base : shown;
+         const float live = (rec.value_flags & OPTIN_PARAM_MOD_DISPLAY_HAS_LIVE_OFFSET)
+                                ? base + (float)rec.live_offset
+                                : shown;
+diff --git a/src/surge-fx/SurgeFXEditor.h b/src/surge-fx/SurgeFXEditor.h
+index 365d7b5..18ea956 100644
+--- a/src/surge-fx/SurgeFXEditor.h
++++ b/src/surge-fx/SurgeFXEditor.h
+@@ -237,6 +237,9 @@ class SurgefxAudioProcessorEditor : public juce::AudioProcessorEditor,
+     std::unique_ptr<FeathersPmdTimer> feathersPmdTimer;
+     int feathersPmdTicks{0};
+     int feathersPmdTries{0};
++    bool feathersDeclared{false};
++    // the base the host's record gave knob i, or the value given (no record base, or the hand is on the knob)
++    float feathersShown(int i, float v);
+     void feathersPmdTick();
+     std::unique_ptr<IdleTimer> idleTimer;
+     bool priorValid{true};

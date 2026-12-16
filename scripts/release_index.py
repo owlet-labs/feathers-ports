@@ -7,7 +7,9 @@ from pathlib import Path
 here = Path(__file__).resolve().parent.parent
 
 # what each port's level 1 covers (the nih-plug set's sliders, the pack's rotary dials)
-COVERS = {"diopser": "sliders", "spectral-compressor": "sliders"}
+COVERS = {"diopser": "sliders", "spectral-compressor": "sliders", "surge-xt-effects": "rotary knobs"}
+# the formats each port is built in (CLAP everywhere; Surge XT Effects also as a VST3, labelled a draft: the host side of that binding is a draft)
+FORMATS = {"surge-xt-effects": "CLAP and VST3 (draft binding)"}
 SYSTEMS = {
     "linux": "Linux x86-64",
     "macos": "macOS (universal: Apple silicon and Intel)",
@@ -33,19 +35,27 @@ def make_index(date, systems, ci=None):
     """systems: the keys of SYSTEMS this release holds a zip for. ci: {"run": url, "commit": sha, "sums": {zipname: sha256}} for the macOS and Windows zips, or None."""
     ports = published_ports()
     rows = []
+    others = []  # ports whose licence is not the pack's GPL-3.0-or-later
     for name, rt in ports:
         build = recipe_var(rt, "build_name")
         lic = recipe_var(rt, "licence", "GPL-3.0-or-later")
         up = recipe_var(rt, "upstream_name")
         ids = recipe_var(rt, "upstream_clap_id")
-        rows.append(f"  {build + '.clap':<40} {lic:<20} {up:<22} {COVERS.get(name, 'rotary dials')}   [clap id {ids}]")
+        if lic != "GPL-3.0-or-later":
+            others.append((build, lic))
+        fmt = FORMATS.get(name, "CLAP")
+        rows.append(f"  {build + '.clap':<40} {lic:<20} {up:<22} {COVERS.get(name, 'rotary dials')}   [clap id {ids}; {fmt}]")
     nl = chr(10)
     names = ", ".join(SYSTEMS[s] for s in systems)
+    licence_line = "Every plugin is GPL-3.0-or-later. "
+    if others:
+        licence_line = ("Every plugin is GPL-3.0-or-later except " + ", ".join(f"{b} ({l})" for b, l in others)
+                        + ": that one is GPL version 3 ONLY, because the JUCE library and the VST3 SDK it is built with are taken under their GPL version 3 option. ")
     prov = ""
     if ci:
         prov = f"""
-WHERE THE MACOS AND WINDOWS ZIPS CAME FROM: built by GitHub-hosted runners (macOS 15, Windows Server 2022) in run {ci['run']} of the workflow ports-build at commit {ci['commit']},
-from the same pinned sources and patch series as the Linux builds, with cargo --locked. The zips here are that run's artefacts, renamed and not altered; their sha256 as the run
+WHERE THE MACOS AND WINDOWS ZIPS CAME FROM: built by GitHub-hosted runners (Ubuntu 22.04, macOS 15, Windows Server 2022) in run {ci['run']} of the workflow ports-build at commit {ci['commit']},
+from the same pinned sources and patch series, with cargo --locked (the Rust plugins) or cmake (Surge XT Effects). The zips here are that run's artefacts, renamed and not altered; their sha256 as the run
 produced them:
 {nl.join('  ' + v + '  ' + k for k, v in sorted(ci['sums'].items()))}
 """
@@ -59,10 +69,10 @@ can show how far its modulation reaches on the controls and take an assignment t
 LICENCE PER PLUGIN (also in each folder's NOTICE or MODIFIED-NOTICE, with the licence texts and those of everything linked in):
   file                                     licence              upstream plugin        level 1 on
 {nl.join(rows)}
-Every plugin is GPL-3.0-or-later. The patches are under the licence of the file they change. No warranty.
+{licence_line}The patches are under the licence of the file they change. No warranty.
 
-WHAT WAS RUN: the Linux builds were built and run on one machine. The macOS and Windows builds were built and load-checked on continuous-integration runners (each is opened by a
-CLAP host, its descriptor and parameters read, and its dependencies checked); they have NOT been run in a DAW by us.
+WHAT WAS RUN: every build, on every system, was built and load-checked on a continuous-integration runner (each is opened by a CLAP host, its descriptor and parameters read, and its
+dependencies checked; on Linux also its glibc floor, 2.35). The Linux builds of the earlier release were also run in Feathers on one machine; none of these has been run in a DAW by us.
 {prov}
 TO INSTALL BY HAND: copy the plugin into your user CLAP folder and rescan in your host.
   Linux    the .clap file into ~/.clap
@@ -71,8 +81,9 @@ TO INSTALL BY HAND: copy the plugin into your user CLAP folder and rescan in you
   Windows  the .clap file into %LOCALAPPDATA%\\Programs\\Common\\CLAP. The builds are not code-signed. A browser download carries the Mark of the Web, so SmartScreen or Smart App
            Control may warn or block it; Unblock-File on the file removes the mark. If Smart App Control stays on and blocks it, the plugin will not load.
 Or run the installer: curl -fsSL https://labs.owletrecords.com/ports/install.sh | bash   (macOS, Linux)   or   irm https://labs.owletrecords.com/ports/install.ps1 | iex   (Windows).
-These builds KEEP the original plugin's CLAP id and parameter ids, so patches and automation made with the original load in them. For the same reason do NOT keep the
-official build of the same plugin installed beside them: a host sees two plugins with one id. Take one or the other out of the CLAP folder.
+These builds KEEP the original plugin's CLAP id (and, for Surge XT Effects, its VST3 class id) and every parameter id, so presets, projects and automation made with the original open in them.
+FOR THE SAME REASON A PORT AND ITS ORIGINAL CANNOT BE INSTALLED SIDE BY SIDE IN THE SAME FORMAT: a host sees two plugins with one id and lists one of them. For each plugin above that holds for its CLAP;
+for Surge XT Effects it holds for its VST3 as well. Take one or the other out of the plugin folder (a different format of the original does no harm).
 
 NEEDS, to be hosted in Feathers: a Feathers build with the entry-only export set and the scan and frame-teardown fixes, which is NOT the released v0.3.0. With v0.3.0 a plugin
 built with a shared libstdc++ can crash the scan. All of these are audio effects, which is what Feathers' Plugin device hosts. Other hosts: untested here.

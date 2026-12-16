@@ -1,0 +1,161 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Owlet Records <greatowl@owletrecords.com>
+Date: Tue, 15 Dec 2026 06:26:30 +0000
+Subject: [PATCH] Surge XT Effects: take the host's assign press and depth drag
+ on the knobs, and glow while the host is assigning (Feathers pilot, draft
+ binding)
+
+While the host is assigning, a press on a knob is the host's: the depth drag (begin, move, end) if the host has it, else its pick. No value edit starts.
+The knob glows in the host's armed colour, strongest where a click would bind.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ src/surge-fx/SurgeFXEditor.cpp  | 42 ++++++++++++++++++++++++++++++++-
+ src/surge-fx/SurgeFXEditor.h    | 35 +++++++++++++++++++++++++++
+ src/surge-fx/SurgeLookAndFeel.h | 14 +++++++++++
+ 3 files changed, 90 insertions(+), 1 deletion(-)
+
+diff --git a/src/surge-fx/SurgeFXEditor.cpp b/src/surge-fx/SurgeFXEditor.cpp
+index 57ed06c..f740995 100644
+--- a/src/surge-fx/SurgeFXEditor.cpp
++++ b/src/surge-fx/SurgeFXEditor.cpp
+@@ -267,6 +267,28 @@ SurgefxAudioProcessorEditor::SurgefxAudioProcessorEditor(SurgefxAudioProcessor &
+     idleTimer->startTimer(1000 / 5);
+ 
+     // FEATHERS-PILOT CHANGE
++    for (int i = 0; i < n_fx_params; ++i)
++    {
++        auto tbl = [this]() { return processor.feathersOptIn.table; };
++        fxParamSliders[i].feathersPress = [i, this, tbl]() {
++            const auto *t = tbl();
++            if (!t)
++                return false;
++            const uint32_t id = processor.getFeathersParamId(i);
++            // the host's depth drag if it has one, else its pick; true means the press is the host's
++            if (optin_pmd_assign_drag(t, id, OPTIN_PMD_DRAG_BEGIN, 0.0))
++                return true;
++            return optin_pmd_assign_click(t, id);
++        };
++        fxParamSliders[i].feathersMove = [i, this, tbl](double travel) {
++            if (const auto *t = tbl())
++                (void)optin_pmd_assign_drag(t, processor.getFeathersParamId(i), OPTIN_PMD_DRAG_MOVE, travel);
++        };
++        fxParamSliders[i].feathersRelease = [i, this, tbl]() {
++            if (const auto *t = tbl())
++                (void)optin_pmd_assign_drag(t, processor.getFeathersParamId(i), OPTIN_PMD_DRAG_END, 0.0);
++        };
++    }
+     feathersPmdTimer = std::make_unique<FeathersPmdTimer>(this);
+     feathersPmdTimer->startTimer(1000 / 30);
+ }
+@@ -905,6 +927,7 @@ void SurgefxAudioProcessorEditor::feathersPmdTick()
+     optin_param_mod_display_colors colors;
+     optin_pmd_colors(t, &colors);
+     const int rgb = (colors.modulated.red << 16) | (colors.modulated.green << 8) | colors.modulated.blue;
++    const int armedRgb = (colors.armed.red << 16) | (colors.armed.green << 8) | colors.armed.blue;
+ 
+     for (int i = 0; i < n_fx_params; ++i)
+     {
+@@ -915,13 +938,30 @@ void SurgefxAudioProcessorEditor::feathersPmdTick()
+         rec.size = (uint32_t)sizeof(rec);
+         if (!t->get(t->ctx, processor.getFeathersParamId(i), &rec))
+         {
+-            if (props.contains("feathersReachLo"))
++            if (props.contains("feathersReachLo") || props.contains("feathersGlow"))
+             {
+                 props.remove("feathersReachLo");
++                props.remove("feathersGlow");
+                 slider.repaint();
+             }
+             continue;
+         }
++        // the assign glow: strongest where a click would bind
++        {
++            const float glow = optin_pmd_glow(rec.flags);
++            const bool had = props.contains("feathersGlow");
++            if (glow > 0.0f && (!had || (float)props["feathersGlow"] != glow || (int)props["feathersArmed"] != armedRgb))
++            {
++                props.set("feathersGlow", glow);
++                props.set("feathersArmed", armedRgb);
++                slider.repaint();
++            }
++            else if (glow <= 0.0f && had)
++            {
++                props.remove("feathersGlow");
++                slider.repaint();
++            }
++        }
+         const float shown = (float)slider.getValue();
+         const float base = (rec.value_flags & OPTIN_PARAM_MOD_DISPLAY_HAS_BASE) ? (float)rec.base : shown;
+         const float live = (rec.value_flags & OPTIN_PARAM_MOD_DISPLAY_HAS_LIVE_OFFSET)
+diff --git a/src/surge-fx/SurgeFXEditor.h b/src/surge-fx/SurgeFXEditor.h
+index be8a1b7..365d7b5 100644
+--- a/src/surge-fx/SurgeFXEditor.h
++++ b/src/surge-fx/SurgeFXEditor.h
+@@ -109,6 +109,41 @@ class SurgefxAudioProcessorEditor : public juce::AudioProcessorEditor,
+     struct AccSlider : public juce::Slider
+     {
+         AccSlider() { setWantsKeyboardFocus(true); }
++
++        // FEATHERS-PILOT CHANGE: while the host is assigning, a press is the host's (its pick, then its depth drag), and no value moves.
++        std::function<bool()> feathersPress;
++        std::function<void(double)> feathersMove;
++        std::function<void()> feathersRelease;
++        bool feathersTaking{false};
++        void mouseDown(const juce::MouseEvent &e) override
++        {
++            if (feathersPress && !e.mods.isPopupMenu() && feathersPress())
++            {
++                feathersTaking = true;
++                return;
++            }
++            juce::Slider::mouseDown(e);
++        }
++        void mouseDrag(const juce::MouseEvent &e) override
++        {
++            if (feathersTaking)
++            {
++                // up is positive; a quarter of a thousand pixels is the whole range, as the slider's own drag
++                feathersMove(-(double)e.getDistanceFromDragStartY() / 250.0);
++                return;
++            }
++            juce::Slider::mouseDrag(e);
++        }
++        void mouseUp(const juce::MouseEvent &e) override
++        {
++            if (feathersTaking)
++            {
++                feathersTaking = false;
++                feathersRelease();
++                return;
++            }
++            juce::Slider::mouseUp(e);
++        }
+         juce::String getTextFromValue(double v) override
+         {
+             // std::cout << "GTFV " << v << std::endl;
+diff --git a/src/surge-fx/SurgeLookAndFeel.h b/src/surge-fx/SurgeLookAndFeel.h
+index 9626485..8d9818e 100644
+--- a/src/surge-fx/SurgeLookAndFeel.h
++++ b/src/surge-fx/SurgeLookAndFeel.h
+@@ -146,6 +146,20 @@ class SurgeLookAndFeel : public juce::LookAndFeel_V4
+         auto radius = juce::jmin(bounds.getWidth(), bounds.getHeight()) / 2.0f;
+         auto arcRadius = radius;
+ 
++        // FEATHERS-PILOT CHANGE: the assign glow, a halo in the host's armed colour (full where a click would bind).
++        if (slider.getProperties().contains("feathersGlow"))
++        {
++            auto &fp = slider.getProperties();
++            const float glow = fp["feathersGlow"];
++            const auto gc = juce::Colour((juce::uint32)(int)fp["feathersArmed"] | 0xff000000u);
++            for (int k = 3; k >= 1; --k)
++            {
++                g.setColour(gc.withAlpha(glow * 0.34f));
++                g.drawEllipse(bounds.expanded(2.5f * k), 2.5f);
++            }
++            g.setColour(gc.withAlpha(0.45f + 0.55f * glow));
++            g.drawEllipse(bounds.expanded(1.5f), 3.0f);
++        }
+         // FEATHERS-PILOT CHANGE: the reach of the host's modulation, a ring outside the knob from the base to where it can go, and a dot where it is now.
+         if (slider.getProperties().contains("feathersReachLo"))
+         {

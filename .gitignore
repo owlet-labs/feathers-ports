@@ -1,6 +1,8 @@
-src-cache/
-work/
+__pycache__/
+dist-ci/
 dist/
 scratch/
 set-aside-from-dot-clap/
+src-cache/
 vendor/
+work/
